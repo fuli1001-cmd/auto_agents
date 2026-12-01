@@ -1,4 +1,4 @@
-"""Shrink positively owned stopped repair copies without removing their inputs."""
+"""Compact owned SQLite records and deduplicate hash-verified blobs."""
 from contextlib import closing
 import hashlib
 import json
@@ -11,29 +11,6 @@ import time
 from uuid import uuid4
 
 from .artifact_store import _identity, _parents
-
-DATABASES = {'release_jobs.sqlite3', 'gate_baseline_cache.sqlite3', 'requirements_audit_cache.sqlite3'}
-
-
-def copy_snapshot_file(source, target, copy_function):
-    source, target = Path(source), Path(target)
-    if ('checkpoint_blobs' in source.parts and not source.is_symlink()
-            and re.fullmatch('[a-f0-9]{64}', source.name)):
-        value = hashlib.sha256()
-        with source.open('rb') as incoming:
-            for chunk in iter(lambda: incoming.read(1024 * 1024), b''): value.update(chunk)
-        if value.hexdigest() == source.name:
-            temporary = target.with_name('.immutable-' + uuid4().hex)
-            try:
-                os.link(source, temporary, follow_symlinks=False)
-                os.replace(temporary, target)
-                return str(target)
-            except OSError:
-                pass  # Cross-filesystem snapshots still preserve the bytes.
-            finally:
-                temporary.unlink(missing_ok=True)
-    return copy_function(source, target)
-
 
 def compact_database(path, deadline):
     """Keep active failures exact; retire only superseded release prose."""
@@ -92,24 +69,3 @@ def deduplicate_blob(path, known):
     finally:
         temporary.unlink(missing_ok=True)
     return before.st_blocks * 512 if before.st_nlink == 1 else 0
-
-
-def compact_repair_copies(store, roots, deadline, record):
-    try:
-        return _compact_repair_copies(store, roots, deadline, record)
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-        record({'result':'deferred','reason':'copy_compaction: '+str(error),'freed_bytes':0})
-        return False
-
-
-def _compact_repair_copies(store, roots, deadline, record):
-    return True  # Archived legacy repairs are not mutated by normal maintenance.
-
-
-def _has_compactable_data(state_root):
-    """Query consumers only when there is database/blob work to protect."""
-    if any(path.name in DATABASES and path.is_file() and not path.is_symlink()
-           for path in state_root.glob('**/*.sqlite3')):
-        return True
-    return any(path.is_file() and not path.is_symlink()
-               for path in (state_root / 'checkpoint_blobs').glob('*/*'))

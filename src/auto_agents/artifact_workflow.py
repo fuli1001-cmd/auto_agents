@@ -5,16 +5,14 @@ every reference update, so an interrupted cleanup can finish without its checkou
 Unknown references and incomplete workflow graphs always retain the original.
 """
 from copy import deepcopy
-from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-import sqlite3
 import time
 
-from .artifact_store import _identity, _parents
+from .artifact_store import _identity
 from .local_io import atomic_json
 
 
@@ -431,46 +429,3 @@ def adopt_registered_candidate(row):
         return True
     except (OSError, ValueError, RuntimeError, KeyError, TypeError):
         return False
-
-
-def _repair_databases(store):
-    from .artifact_legacy import repair_roots
-    roots = set(repair_roots(store))
-    roots.update(Path(row['metadata']['repair_root']) for row in store.rows()
-                 if row['metadata'].get('repair_root') and row['state'] != 'deleted')
-    return [root / 'control.sqlite3' for root in sorted(roots)]
-
-
-def repair_candidate_protection(store, row):
-    try:
-        deadline = time.monotonic() + 2
-        for path in _repair_databases(store):
-            _identity(path)
-            _parents(path)
-            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
-                for query in ('SELECT payload,result FROM jobs', 'SELECT project,payload FROM subscribers',
-                              'SELECT payload FROM verification_contexts', 'SELECT payload FROM verifications'):
-                    for values in db.execute(query):
-                        if time.monotonic() > deadline:
-                            return 'unknown_reference: repair reference scan budget exhausted'
-                        for value in values:
-                            decoded = json.loads(value) if value.startswith(('{', '[')) else value
-                            if _contains(decoded, Path(row['path'])):
-                                return 'referenced_repair_candidate: ' + str(path)
-        return ''
-    except (OSError, ValueError, sqlite3.Error) as error:
-        return 'unknown_reference: repair candidate: ' + str(error)
-
-
-@contextmanager
-def candidate_repair_guard(store, row):
-    with ExitStack() as stack:
-        for path in _repair_databases(store):
-            _identity(path)
-            _parents(path)
-            db = stack.enter_context(closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=.1)))
-            db.execute('BEGIN IMMEDIATE')
-        reason = repair_candidate_protection(store, row)
-        if reason:
-            raise ValueError(reason)
-        yield

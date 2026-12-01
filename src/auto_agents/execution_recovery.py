@@ -22,7 +22,6 @@ INCIDENT_ACTIONS = {
     "REPAIR_INFRASTRUCTURE",
     "REWIND_PLAN",
     "REWIND_CLARIFY",
-    "SELF_REPAIR",
     "ASK_USER",
     "STOP",
 }
@@ -655,7 +654,7 @@ def deterministic_diagnosis(incident: ExecutionIncident) -> Optional[IncidentDia
         )
         return IncidentDiagnosis(
             owner="auto_agents",
-            action="SELF_REPAIR",
+            action="STOP",
             confidence=1.0,
             reason=(
                 "the immutable verification baseline failed without a stable "

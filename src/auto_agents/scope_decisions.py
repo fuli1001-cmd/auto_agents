@@ -156,75 +156,10 @@ def session_choice(session, state, context, proposal, continuation):
     return choice[0]
 
 
-def apply_repair_choice(project, identity):
-    """Return a paused repair to its root; never mark its child repaired."""
-    request = Decisions(project).read(identity)
-    if request.get('answer') not in ('approve', 'comment'):
-        return None
-    content = ('我同意这项具体变更：' + request['suggestion'] if request['answer'] == 'approve'
-               else request['user_text'])
-    return return_to_goal(project, request['context']['owner'], content=content, identity=identity)
 
 
-def return_to_goal(project, owner, *, content='', identity=None):
-    from .config import load_session_state, save_session_state
-    from .workflow_chain import WorkflowRef, WorkflowStore
-    subject = owner['subject']
-    if not subject.startswith('session:'):
-        return None
-    state = load_session_state(Path(project), subject.split(':', 1)[1])
-    if identity and any(row.get('scope_decision') == identity for row in state.conversation):
-        return state
-    if state.active_handoff_id:
-        store = WorkflowStore(Path(project))
-        snapshot = store.load(state.workflow_id)
-        handoff = store.load_handoff(state.active_handoff_id)
-        if handoff.parent != WorkflowRef(state.mode, state.session_id):
-            raise RuntimeError('scope decision cannot take over another workflow frame')
-        if not handoff.result:
-            store.record_result(snapshot, handoff, status='paused', result={
-                'status': 'paused', 'resolution': 'goal_decision', 'scope_decision': identity})
-        store.consume_result(snapshot, handoff, operation_id='scope-' + (identity or digest(handoff.handoff_id))[:24])
-        state.last_child_result_ref = str(store.handoff_path(handoff.handoff_id))
-        state.active_handoff_id = ''
-    if identity:
-        state.conversation.append({'role': 'user', 'content': content, 'scope_decision': identity})
-    state.conversation.append({'role': 'orchestrator', 'content':
-        'Continue the original goal within its existing authorization and explicit user decisions. Route any product work through '
-        'the existing product workflow. The previous engine candidate is retained, not verified or repaired.'})
-    state.status, state.resolution, state.return_phase = 'executing', '', ''
-    save_session_state(Path(project), state)
-    return state
 
 
-def resume_original(orchestrator, project, identity, args, lock, *, owner=None):
-    import hashlib
-    import os
-    from .cli import main
-    state = apply_repair_choice(project, identity) if identity else return_to_goal(project, owner)
-    if state is None:
-        if identity:
-            apply_run_choice(orchestrator, identity)
-        argv = ['resume', '--project', str(project)]
-    else:
-        argv = [state.mode.replace('_', '-'), '--project', str(project), '--session', state.session_id]
-        if getattr(args, 'provider', None): argv += ['--provider', args.provider]
-        if getattr(args, 'auto_approve', False): argv.append('--auto-approve')
-        if getattr(args, 'full_verify', False): argv.append('--full-verify')
-    fd = os.dup(lock.fileno)
-    environment = {'AUTO_AGENTS_RUN_LOCK_FD': str(fd),
-                   'AUTO_AGENTS_RUN_LOCK_KEY': hashlib.sha256(str(Path(project).resolve()).encode()).hexdigest(),
-                   'AUTO_AGENTS_RUN_TOKEN': lock.run_token}
-    previous = {key: os.environ.get(key) for key in environment}
-    try:
-        os.environ.update(environment)
-        return main(argv)
-    finally:
-        for key, value in previous.items():
-            if value is None: os.environ.pop(key, None)
-            else: os.environ[key] = value
-        try: os.close(fd)
-        except OSError: pass  # The inherited ProjectRunLock may already own/close it.
 
 
 def apply_run_choice(orchestrator, identity):
@@ -283,19 +218,6 @@ def resume_session_choice(session, state):
         return state
     request = waiting[0]
     continuation = request['continuation']
-    if continuation.get('kind') == 'repair':
-        choice = choose(session.orch, request)
-        if choice is None:
-            state.status, state.resolution = 'waiting_user', 'scope_decision:' + request['id']
-            session._save(state)
-            return state
-        decisions.answer(request['id'], request['version'], choice[0], user_text=choice[1],
-                         goal_version=request['context']['goal_version'])
-        if choice[0] == 'keep':
-            state.status, state.resolution = 'blocked', 'scope_change_declined'
-            session._save(state)
-            return state
-        return apply_repair_choice(session.project_root, request['id'])
     choice = session_choice(session, state, request['context'], request, continuation)
     if choice in {'approve', 'comment'} and continuation.get('kind') == 'proof_review':
         from .config import load_session_state, save_session_state

@@ -5,7 +5,11 @@ import os
 import subprocess
 import uuid
 
-from .engine_fault import digest
+import hashlib
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
 def atomic_json(path, value):

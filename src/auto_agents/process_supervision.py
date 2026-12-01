@@ -24,7 +24,7 @@ class RunInterruptedError(BaseException):
     """Control-flow exception raised when a run receives SIGINT or SIGTERM.
 
     Inheriting from ``BaseException`` keeps shutdown requests out of broad
-    application-error and self-repair handlers, matching ``KeyboardInterrupt``.
+    application-error handlers, matching ``KeyboardInterrupt``.
     """
 
     def __init__(self, signum: int) -> None:

@@ -1,5 +1,7 @@
 # Evidence-driven recovery (policy 2)
 
+Historical design for the retired recovery controller. Current execution and recovery are documented in [the business controller guide](control-v2.md).
+
 Policy 2 separates workflow consumption from local search decisions. A failed
 candidate can make verified progress without being accepted for delivery. Native
 fixes and engine repairs use the same decisions, reservations and journal.

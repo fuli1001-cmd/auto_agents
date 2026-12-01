@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from auto_agents.artifact_compaction import compact_database, deduplicate_blob, compact_repair_copies
+from auto_agents.artifact_compaction import compact_database, deduplicate_blob
 from auto_agents.recovery.journal_storage import unpack
 from test_artifact_storage import store
 

@@ -8,7 +8,7 @@ from auto_agents.authorization import (
 def test_auto_approve_authorizes_internal_work_but_not_human_decisions() -> None:
     policy = WorkflowAuthorizationPolicy.for_invocation(auto_approve=True)
 
-    assert policy.decide("engine_self_repair") == "AUTO_EXECUTE"
+    assert policy.decide("engine_self_repair") == "DENY"
     assert policy.decide("safe_state_upgrade") == "AUTO_EXECUTE"
     assert policy.decide("repository_selection") == "AUTO_EXECUTE"
     assert policy.decide("credential") == "WAIT_USER"

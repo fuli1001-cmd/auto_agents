@@ -47,9 +47,7 @@ def perform(owner, phase, key, function, classify=None, *, usage=None, model=Fal
         if model:
             raise BusinessStateError('business_identity', 'External calls require an explicit business subject')
         return function()
-    from .supervision_api import operation_boundary
     if not model and phase != 'deliver':
-        operation_boundary(root, phase, subject)
         return function()
     identity = str(key) if model else digest([subject, phase, key])
     store = BusinessStore(root)
@@ -58,9 +56,7 @@ def perform(owner, phase, key, function, classify=None, *, usage=None, model=Fal
     with store.connect() as db:
         retained = db.execute('SELECT * FROM calls WHERE id=?', (identity,)).fetchone()
     if retained and retained['state'] == 'finished':
-        operation_boundary(root, phase + ':' + identity, subject)
         return json.loads(retained['result'])
-    operation_boundary(root, phase + ':' + identity, subject, external=True)
     prior = store.reserve(identity, subject, phase, model=model)
     if prior:
         if prior['state'] != 'finished':
@@ -134,23 +130,10 @@ def _agent_result(result):
 
 
 def verification(owner, scope, execute):
-    # Native verification receipts already bind source, commands and environment.
-    root, subject = _location(owner)
-    if root:
-        from .supervision_api import operation_boundary
-        operation_boundary(root, 'verify:' + scope, subject)
-    result = execute()
-    if root and result.get('ok'):
-        from .supervision_api import milestone
-        milestone(root, 'verification:' + subject + ':' + scope)
-    return result
+    return execute()
 
 
 def delivery(owner, state, execute):
-    # Native custody performs its own immutable receipt and delivery checks.
-    from .supervision_api import operation_boundary
-    root, subject = _location(owner)
-    operation_boundary(root, 'deliver', subject, external=True)
     return execute()
 
 
@@ -161,23 +144,8 @@ def acceptance(owner, state):
             raise BusinessStateError('acceptance_incomplete', 'Business completion lacks valid acceptance evidence')
 
 
-def run_completion(owner, state):
-    from .supervision_api import milestone
-    if state.status == 'completed':
-        milestone(owner.project_root, 'run-completed:' + state.run_id)
-
-
-def recovered_route(orchestrator, payload):
-    from .engine_fault import request_engine_repair
-    return request_engine_repair(orchestrator, payload)
-
-
 def review_candidate(owner, state, verification):
-    """Native business checks stay in the business engine.
-
-    Independent engine-patch review belongs to the external supervisor; this
-    compatibility boundary must not add new paid calls to ordinary fix tasks.
-    """
+    """Read the result of the existing candidate verification."""
     return {'ok': bool(verification.get('ok')), 'reason': verification.get('reason', '')}
 
 

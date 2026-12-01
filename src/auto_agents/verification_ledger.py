@@ -97,7 +97,7 @@ class VerificationLedger:
         self.root = private_directory(private_directory(ledger_root()) / digest([scope, repository or repository_identity(root)]))
         self.cache = GateResultCache(root, cache_path=self.root / "proofs.sqlite3",
             environment_fingerprint=environment,
-            context_fingerprint=context or digest([str(self.source), os.environ.get("AUTO_AGENTS_REPAIR_JOB", "")]),
+            context_fingerprint=context or digest([str(self.source)]),
             manifest_validator=manifest_validator)
         self.events = self.root / "events.jsonl"
 

@@ -1185,3 +1185,39 @@ def test_alternative_after_reuse_freezes_a_new_scope_and_preserves_old_checks(tm
         b'id="retry"'
         in (engine.context(alternative).workspace_root / row["path"]).read_bytes()
     )
+
+
+@pytest.mark.parametrize("always_invalid", [False, True])
+def test_prototype_scope_corrections_obey_their_business_limit(tmp_path, always_invalid):
+    from auto_agents.control.engine import Engine
+    from auto_agents.models import ProjectConfig
+    from test_control_domains import Frontend
+    from test_control_engine import project
+
+    root = project(tmp_path)
+    store = Store(root)
+    attempts = []
+
+    class Corrected(Frontend):
+        def run(self, ctx, phase, *args, **kwargs):
+            if phase == "prototype_prepare":
+                attempts.append(ctx.work_id)
+            result = super().run(ctx, phase, *args, **kwargs)
+            if phase == "prototype_prepare" and (len(attempts) < 3 or always_invalid):
+                reply = json.loads(result["text"])
+                reply["scope"]["changes"][0]["requirement_ids"] = []
+                result["text"] = json.dumps(reply)
+            return result
+
+    config = ProjectConfig("bounded corrections")
+    config.frontend_design.mode = "off"
+    engine = Engine(root, store, config, transport=Corrected(), auto_approve=True, print_fn=lambda *a: None)
+    result = engine.start("run", "Set value")
+    assert len(attempts) == 3
+    if always_invalid:
+        assert result["status"] == "BLOCKED" and result["failure"]["code"] == "prototype_scope"
+    else:
+        assert result["status"] == "WAITING" and result["context"]["approval"] == "prototype", result["failure"]
+    operations = [o for o in store.operations() if o["kind"] == "model:prototype_prepare"]
+    assert len(operations) == 3 and all(o["state"] == "CONFIRMED" for o in operations)
+    assert store.workflow(result["workflow"])["calls"] == (4 if always_invalid else 7)

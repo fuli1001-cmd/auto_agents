@@ -17,7 +17,6 @@ from auto_agents.models import (
     SMART_TIMEOUT_PROGRESS_PROTOCOL,
 )
 from auto_agents.control.workspace import git
-from auto_agents_watch.store import Store as WatchStore
 from test_control_engine import project
 
 
@@ -68,22 +67,7 @@ def test_real_runtime_failure_fix_and_same_project_resume(tmp_path):
     }
     config.repo_map.enabled = False
     save_project_config(root, config)
-    binary = tmp_path / "bin"
-    binary.mkdir()
-    launcher = binary / "auto-agents-watch"
-    launcher.write_text(
-        f"#!{sys.executable}\nfrom auto_agents_watch.cli import main\nraise SystemExit(main())\n"
-    )
-    launcher.chmod(0o700)
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join(
-            (str(engine / "src"), str(engine / "supervisor/src"))
-        ),
-        "AUTO_AGENTS_WATCH_ROOT": str(tmp_path / "watch"),
-        "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-    }
-    env.pop("AUTO_AGENTS_NO_SUPERVISOR", None)
+    env = {**os.environ, "PYTHONPATH": str(engine / "src")}
     args = [
         sys.executable,
         "-m",
@@ -104,22 +88,14 @@ def test_real_runtime_failure_fix_and_same_project_resume(tmp_path):
         timeout=180,
     )
     business = Store(root)
-    watch = WatchStore(tmp_path / "watch")
-    jobs = watch.list()
-    assert len(jobs) == 1, first.stdout + first.stderr
-    original = business.work(jobs[0]["root_id"])
+    assert first.returncode == 3, first.stdout + first.stderr
+    original, = [work for work in business.works() if not work["parent"]]
     assert original["failure"]["code"] == "acceptance", first.stdout + first.stderr
     assert (
         original["context"]["acceptance_blocker"]["external_ids"]["project_id"]
         == "project-1"
     )
     assert "[run] clarify" not in first.stderr and "[run] prototype" not in first.stderr
-    # A stale supervisor observation cannot prevent an explicit recovery.
-    watch.save(
-        jobs[0],
-        "STOPPED",
-        fault={"category": "model", "message": "obsolete scope rejection"},
-    )
     second = subprocess.run(
         [*args, "--session", original["id"]],
         cwd=engine,
@@ -134,7 +110,6 @@ def test_real_runtime_failure_fix_and_same_project_resume(tmp_path):
         completed["status"] == "COMPLETED"
         and completed["contract"] == original["contract"]
     )
-    assert len(watch.list()) == 1 and watch.get(jobs[0]["id"])["model_calls"] == 0
     assert all(w["mode"] != "run" for w in business.works())
     assert completed["result"]["acceptance"]["external_ids"] == {
         "project_id": "project-1",

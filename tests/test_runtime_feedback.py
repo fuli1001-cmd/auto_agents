@@ -1,4 +1,4 @@
-"""Live progress and inherited app configuration cross the watcher boundary."""
+"""Live progress and inherited app configuration reach the foreground business process."""
 
 import json
 import os
@@ -69,13 +69,12 @@ print(json.dumps({{'action':'need_user','question':'A legitimate fixture questio
         read_until(child.stderr,b'Ctrl+D')
         os.write(master,b'Inspect configured app\n\x04')
         receipt=read_until(child.stderr,'目标已接收'.encode())
-        phase=receipt
-        if '正在分析目标'.encode() not in phase:phase+=read_until(child.stderr,'正在分析目标'.encode())
+        phase = read_until(child.stdout, '正在分析目标'.encode())
         assert child.poll() is None and not release.exists()
         release.touch()
         output,error=child.communicate(timeout=25)
         assert child.returncode==0,output+error
-        assert '正在分析目标'.encode() in phase
+        assert '目标已接收'.encode() in receipt and '正在分析目标'.encode() in phase
         assert (output+phase+error).count('待处理：'.encode())==1
         assert b'fixture-private-value' not in output+phase+error
         store=Store(root)

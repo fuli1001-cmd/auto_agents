@@ -226,62 +226,6 @@ class PostconditionVerifierRegistry:
         return passed, observed, "" if passed else "health boundary contract failed"
 
 
-def legacy_postcondition_claims(
-    blocker: Mapping[str, object],
-) -> list[PostconditionClaim]:
-    """Project a narrow set of known v1 blockers without parsing prose."""
-
-    if (
-        str(blocker.get("owner", "")) != "auto_agents"
-        or str(blocker.get("category", ""))
-        not in LEGACY_SESSION_HEALTH_CATEGORIES
-    ):
-        return []
-    failure = blocker.get("self_repair_failure", {})
-    approval = blocker.get("self_repair_approval", {})
-    diagnosis = blocker.get("root_cause_diagnosis", {})
-    if (
-        not isinstance(failure, Mapping)
-        or not isinstance(approval, Mapping)
-        or not isinstance(diagnosis, Mapping)
-    ):
-        return []
-    final = diagnosis.get("final", {})
-    if not isinstance(final, Mapping):
-        return []
-    expected = [
-        " ".join(str(item).split())
-        for item in final.get("expected_postconditions", []) or []
-        if " ".join(str(item).split())
-    ]
-    if (
-        not expected
-        or not (
-            str(failure.get("verification", "")).strip()
-            or str(approval.get("verification_digest", "")).strip()
-        )
-        or not str(blocker.get("self_repair_commit", "")).strip()
-    ):
-        return []
-    material = {
-        "category": str(blocker.get("category", "")),
-        "fingerprint": str(blocker.get("fingerprint", "")),
-        "diagnosis_id": str(diagnosis.get("diagnosis_id", "")),
-        "expected_postconditions": expected,
-        "self_repair_commit": str(blocker.get("self_repair_commit", "")),
-    }
-    return [
-        PostconditionClaim(
-            verifier_id=SESSION_HEALTH_BOUNDARY_VERIFIER,
-            verifier_version=1,
-            input_digest=_digest(material),
-            expected={"result": "pass"},
-            parameters={
-                "progress_schema_version": SESSION_PROGRESS_SCHEMA_VERSION,
-                "legacy_projection": "legacy_session_health_boundary_projection_v1",
-            },
-        )
-    ]
 
 
 def postcondition_claims_for_blocker(
@@ -298,25 +242,9 @@ def postcondition_claims_for_blocker(
         except (TypeError, ValueError):
             return []
         if str(blocker.get("category", "")) in LEGACY_SESSION_HEALTH_CATEGORIES:
-            projected = legacy_postcondition_claims(blocker)
-            if not projected or [
-                (
-                    item.verifier_id,
-                    item.verifier_version,
-                    item.input_digest,
-                )
-                for item in claims
-            ] != [
-                (
-                    item.verifier_id,
-                    item.verifier_version,
-                    item.input_digest,
-                )
-                for item in projected
-            ]:
-                return []
+            return []
         return claims
-    return legacy_postcondition_claims(blocker)
+    return []
 
 
 def verify_blocker_postconditions(

@@ -110,7 +110,7 @@ def test_native_file_updates_use_actual_edit_identity_without_renewing_repair_le
     subprocess.run(['git', 'init', '-q', str(root)], check=True)
     source = root / 'code.py'
     source.write_text('value = 0\n')
-    request = AgentRequest('self_repair', 'deep', 'repair', root, tmp_path / 'out', purpose='self_repair', progress_lease_seconds=60)
+    request = AgentRequest('verify', 'deep', 'verify', root, tmp_path / 'out', progress_evidence_path=str(tmp_path / 'progress'), progress_expected_checks=['check'], progress_lease_seconds=60)
     clock = [100.0]
     with patch('auto_agents.supervision.time.monotonic', side_effect=lambda: clock[0]):
         supervisor = ProgressSupervisor(config=SmartTimeoutConfig(), request=request, provider='codex', process_pid=99999999, decoder=CodexProgressDecoder())

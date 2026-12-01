@@ -93,7 +93,6 @@ def executor(context, config, specs, *, fresh=False):
 
     if (
         gates.distributed.enabled
-        and os.environ.get("AUTO_AGENTS_OFFLINE_RESUME") != "1"
     ):
         from ..distributed_gates import DistributedGatePlanExecutor
 

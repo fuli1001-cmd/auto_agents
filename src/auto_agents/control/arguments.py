@@ -53,11 +53,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow implementation to start even when the project git tree already has local changes.",
     )
     run_parser.add_argument(
-        "--no-supervisor",
-        action="store_true",
-        help="Run directly without the optional maintenance supervisor.",
-    )
-    run_parser.add_argument(
         "--max-tasks",
         type=int,
         default=None,
@@ -98,14 +93,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bypass incremental gate certificates and execute every final shard.",
     )
     run_parser.add_argument(
-        "--autonomy",
-        choices=("off", "guarded", "max"),
-        help=(
-            "Override the autonomous repair mode for this workflow. "
-            "Defaults to execution.autonomy.mode."
-        ),
-    )
-    run_parser.add_argument(
         "--interaction-mode",
         choices=("auto", "tty", "pause", "fail"),
         help="How the run handles required operator input.",
@@ -131,11 +118,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--echo", choices=("auto", "visible", "hidden"), default="auto"
     )
     answer_parser.add_argument("--no-resume", action="store_true")
-    answer_parser.add_argument(
-        "--autonomy",
-        choices=("off", "guarded", "max"),
-        help="Override autonomous repair mode for the resumed workflow.",
-    )
 
     inputs_parser = subparsers.add_parser(
         "inputs", help="Inspect or manage persisted project operator inputs."
@@ -436,16 +418,6 @@ def build_parser() -> argparse.ArgumentParser:
             "same policy into routed workflows."
         ),
     )
-    fix_parser.add_argument(
-        "--autonomy",
-        choices=("off", "guarded", "max"),
-        help="Override autonomous repair mode for this session.",
-    )
-    fix_parser.add_argument(
-        "--no-supervisor",
-        action="store_true",
-        help="Disable proactive health supervision for this invocation.",
-    )
 
     collab_parser = subparsers.add_parser(
         "collab", help="User-agent collaborative debugging session."
@@ -482,23 +454,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--auto-approve",
         action="store_true",
         help=(
-            "Automatically authorize safe in-scope implementation, engine "
-            "maintenance, tests, local commits, compatible state upgrades, and "
+            "Automatically authorize safe in-scope implementation, "
+            "tests, local commits, compatible state upgrades, and "
             "workflow recovery. Goal choices, credentials, unbudgeted external "
             "costs, destructive changes, irreversible product decisions, and "
             "external observations only the user can perform still require "
             "the user."
         ),
-    )
-    collab_parser.add_argument(
-        "--autonomy",
-        choices=("off", "guarded", "max"),
-        help="Override autonomous repair mode for this session.",
-    )
-    collab_parser.add_argument(
-        "--no-supervisor",
-        action="store_true",
-        help="Disable proactive health supervision for this invocation.",
     )
 
     persistence_parser = subparsers.add_parser(
@@ -588,11 +550,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print each agent output to stderr as it completes.",
     )
-    provider_resolve_parser.add_argument(
-        "--autonomy",
-        choices=("off", "guarded", "max"),
-        help="Override autonomous repair mode for this session.",
-    )
 
     resume_parser = subparsers.add_parser(
         "resume",
@@ -615,11 +572,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--full-verify",
         action="store_true",
         help="Force the resumed root session's final attestation.",
-    )
-    resume_parser.add_argument(
-        "--no-supervisor",
-        action="store_true",
-        help="Disable proactive health supervision for this invocation.",
     )
 
     # ── sessions (list) ──────────────────────────────────────────
@@ -724,7 +676,7 @@ def build_parser() -> argparse.ArgumentParser:
         child = storage_sub.add_parser(action)
         child.add_argument("--project")
         child.add_argument(
-            "--scope", choices=("user", "worker", "repair"), default="user"
+            "--scope", choices=("user", "worker"), default="user"
         )
         child.add_argument("--format", choices=("json",), default="json")
     child = storage_sub.add_parser("apply")
@@ -812,14 +764,10 @@ def build_parser() -> argparse.ArgumentParser:
     for name in (
         "capabilities",
         "business-status",
-        "execution-request",
         "snapshot",
-        "resume-check",
         "migrate-state",
         "reconcile-call",
         "extend-budget",
-        "quiesce",
-        "checkpoint",
         "upgrade",
     ):
         command = subparsers.add_parser(name)
@@ -829,8 +777,6 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--project", required=True)
         if name == "snapshot":
             command.add_argument("--output", required=True)
-        if name == "resume-check":
-            command.add_argument("--resume-token", required=True)
         if name == "migrate-state":
             command.add_argument("--check", action="store_true")
         if name == "reconcile-call":
@@ -841,11 +787,4 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--session", required=True, help="Exact retained work item to receive the operator grant.")
             command.add_argument("--limit", required=True, type=int, help="New total model-call limit for this work item; used calls remain counted.")
             command.add_argument("--reason", required=True, help="Record the operator's explicit budget authorization.")
-        if name == "quiesce":
-            command.add_argument("--process-file")
-        if name == "checkpoint":
-            command.add_argument("--observation", required=True)
-            command.add_argument("--invocation", required=True)
-        if name == "execution-request":
-            command.add_argument("--invocation", required=True)
     return parser

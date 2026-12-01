@@ -71,8 +71,7 @@ DEFAULT_EFFORTS = {
     "implement": "deep",
     "review": "balanced",
     "visual_judge": "balanced",
-    "self_repair": "deep",
-    "self_repair_review": "max",
+    "proof_review": "max",
     "verify": "balanced",
     "readme": "balanced",
     "arbiter": "balanced",
@@ -951,6 +950,7 @@ class ParallelTasksConfig:
 
 @dataclass
 class RecoveryConfig:
+    fix_no_progress_limit: int = 2
     enabled: bool = True
     max_rounds: int = 2
     max_repair_tasks_per_round: int = 6
@@ -965,7 +965,11 @@ class RecoveryConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, object]) -> "RecoveryConfig":
+        limit = data.get("fix_no_progress_limit", 2)
+        if type(limit) is not int or limit < 1:
+            raise ValueError("execution.recovery.fix_no_progress_limit must be a positive integer")
         return cls(
+            fix_no_progress_limit=limit,
             enabled=bool(data.get("enabled", True)),
             max_rounds=int(data.get("max_rounds", 2)),
             max_repair_tasks_per_round=int(data.get("max_repair_tasks_per_round", 6)),
@@ -1158,8 +1162,6 @@ class SmartTimeoutConfig:
         return asdict(self)
 
 
-
-
 @dataclass
 class ProviderFailoverConfig:
     probe_enabled: bool = True
@@ -1186,69 +1188,6 @@ class ProviderFailoverConfig:
             ),
             quota_cooldown_seconds=int(data.get("quota_cooldown_seconds", 3600)),
             max_cooldown_seconds=int(data.get("max_cooldown_seconds", 14400)),
-        )
-
-    def to_dict(self) -> Dict[str, object]:
-        return asdict(self)
-
-
-
-
-@dataclass
-class AutonomyConfig:
-    mode: str = "max"
-    max_consecutive_non_improving_candidates: int = 3
-    max_frontier_candidates: int = 8
-    candidate_timeout_seconds: int = 3600
-    candidate_review_timeout_seconds: int = 600
-    replay_timeout_seconds: int = 1200
-    continue_independent_tasks: bool = True
-    allow_isolated_dirty_checkout: bool = True
-    require_remote_publish: bool = False
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, object]) -> "AutonomyConfig":
-        if "max_candidates_per_root" in data:
-            raise ValueError(
-                "execution.autonomy.max_candidates_per_root was removed; use "
-                "max_consecutive_non_improving_candidates"
-            )
-        if "total_timeout_seconds" in data:
-            raise ValueError(
-                "execution.autonomy.total_timeout_seconds was removed; "
-                "root-level self-repair timeouts are no longer supported"
-            )
-        return cls(
-            mode=str(data.get("mode", "max")).strip() or "max",
-            max_consecutive_non_improving_candidates=max(
-                1,
-                int(
-                    data.get("max_consecutive_non_improving_candidates", 3)
-                    or 3
-                ),
-            ),
-            max_frontier_candidates=max(
-                1, int(data.get("max_frontier_candidates", 8) or 8)
-            ),
-            candidate_timeout_seconds=max(
-                60, int(data.get("candidate_timeout_seconds", 3600) or 3600)
-            ),
-            candidate_review_timeout_seconds=max(
-                60,
-                int(data.get("candidate_review_timeout_seconds", 600) or 600),
-            ),
-            replay_timeout_seconds=max(
-                60, int(data.get("replay_timeout_seconds", 1200) or 1200)
-            ),
-            continue_independent_tasks=bool(
-                data.get("continue_independent_tasks", True)
-            ),
-            allow_isolated_dirty_checkout=bool(
-                data.get("allow_isolated_dirty_checkout", True)
-            ),
-            require_remote_publish=bool(
-                data.get("require_remote_publish", False)
-            ),
         )
 
     def to_dict(self) -> Dict[str, object]:
@@ -1288,48 +1227,6 @@ class SessionLimitsConfig:
 
 
 @dataclass
-class SupervisionConfig:
-    mode: str = "auto"
-    no_progress_limit: int = 2
-    loop_repeat_limit: int = 3
-    heartbeat_timeout_seconds: int = 120
-    max_model_calls: Optional[int] = None
-    max_duration_seconds: Optional[int] = None
-    publish: bool = True
-    base_image: str = "node:22-bookworm-slim"
-
-    @property
-    def enabled(self):
-        return self.mode != "off"
-
-    @enabled.setter
-    def enabled(self, value):
-        self.mode = "auto" if value else "off"
-
-    @classmethod
-    def from_dict(cls, data):
-        mode = data.get("mode", "auto")
-        if mode not in {"auto", "off"}:
-            raise ValueError("execution.supervision.mode must be auto or off")
-        values = dict(data)
-        values.pop("mode", None)
-        for key in ("no_progress_limit", "loop_repeat_limit", "heartbeat_timeout_seconds"):
-            if key in values and (type(values[key]) is not int or values[key] < 1):
-                raise ValueError("execution.supervision." + key + " must be a positive integer")
-        for key in ("max_model_calls", "max_duration_seconds"):
-            if values.get(key) is not None and (type(values[key]) is not int or values[key] < 1):
-                raise ValueError("execution.supervision." + key + " must be positive or null")
-        if "publish" in values and type(values["publish"]) is not bool:
-            raise ValueError("execution.supervision.publish must be boolean")
-        if 'base_image' in values and (not isinstance(values['base_image'],str) or not values['base_image'].strip()):
-            raise ValueError('execution.supervision.base_image must be a nonempty image reference')
-        return cls(mode=mode, **values)
-
-    def to_dict(self):
-        return asdict(self)
-
-
-@dataclass
 class ExecutionConfig:
     acceleration: AccelerationConfig = field(default_factory=AccelerationConfig)
     parallel_tasks: ParallelTasksConfig = field(default_factory=ParallelTasksConfig)
@@ -1337,11 +1234,9 @@ class ExecutionConfig:
     requirements_audit: RequirementsAuditConfig = field(default_factory=RequirementsAuditConfig)
     evidence_preflight: EvidencePreflightConfig = field(default_factory=EvidencePreflightConfig)
     smart_timeout: SmartTimeoutConfig = field(default_factory=SmartTimeoutConfig)
-    supervision: SupervisionConfig = field(default_factory=SupervisionConfig)
     provider_failover: ProviderFailoverConfig = field(
         default_factory=ProviderFailoverConfig
     )
-    autonomy: AutonomyConfig = field(default_factory=AutonomyConfig)
     session_limits: SessionLimitsConfig = field(default_factory=SessionLimitsConfig)
     user_input: UserInputConfig = field(default_factory=UserInputConfig)
     project_runtime: ProjectRuntimeConfig = field(default_factory=ProjectRuntimeConfig)
@@ -1363,11 +1258,9 @@ class ExecutionConfig:
             smart_timeout=SmartTimeoutConfig.from_dict(
                 dict(data.get("smart_timeout", {}))
             ),
-            supervision=SupervisionConfig.from_dict(dict(data.get("supervision", {})) or {"mode": "off" if data.get("self_repair_diagnosis", {}).get("mode") == "off" else "auto"}),
             provider_failover=ProviderFailoverConfig.from_dict(
                 dict(data.get("provider_failover", {}))
             ),
-            autonomy=AutonomyConfig.from_dict(dict(data.get("autonomy", {}))),
             session_limits=SessionLimitsConfig.from_dict(
                 dict(data.get("session_limits", {}))
             ),
@@ -1387,9 +1280,7 @@ class ExecutionConfig:
             "requirements_audit": self.requirements_audit.to_dict(),
             "evidence_preflight": self.evidence_preflight.to_dict(),
             "smart_timeout": self.smart_timeout.to_dict(),
-            "supervision": self.supervision.to_dict(),
             "provider_failover": self.provider_failover.to_dict(),
-            "autonomy": self.autonomy.to_dict(),
             "session_limits": self.session_limits.to_dict(),
             "user_input": self.user_input.to_dict(),
             "project_runtime": self.project_runtime.to_dict(),
@@ -1482,6 +1373,19 @@ class PersistenceConfig:
         )
 
 
+def retired_config_fields(data):
+    retired = {
+        "execution": ("supervision", "autonomy", "self_repair_diagnosis"),
+        "efforts": ("self_repair", "self_repair_review"),
+    }
+    return [
+        f"{section}.{key}"
+        for section, keys in retired.items()
+        if isinstance(data.get(section), dict)
+        for key in keys if key in data[section]
+    ]
+
+
 @dataclass
 class ProjectConfig:
     project_name: str
@@ -1572,6 +1476,9 @@ class ProjectConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, object]) -> "ProjectConfig":
+        retired = retired_config_fields(data)
+        if retired:
+            raise ValueError("Unsupported configuration fields: " + ", ".join(retired))
         providers_payload = data.get("providers")
         active_provider = str(data.get("active_provider", "")).strip()
         if not isinstance(providers_payload, dict) or not active_provider:
@@ -1705,14 +1612,7 @@ class RunState:
         default_factory=dict
     )
     active_blocker: Dict[str, object] = field(default_factory=dict)
-    active_self_repair_experiment_id: str = ""
-    active_repair_case_id: str = ""
-    repair_phase: str = ""
-    repair_checkpoint_ref: str = ""
     localized_blockers: List[Dict[str, object]] = field(default_factory=list)
-    pending_self_repair_promotions: List[Dict[str, object]] = field(
-        default_factory=list
-    )
     task_failure_checkpoints: Dict[str, Dict[str, object]] = field(
         default_factory=dict
     )
@@ -1788,22 +1688,9 @@ class RunState:
                 if isinstance(data.get("active_blocker", {}), dict)
                 else {}
             ),
-            active_self_repair_experiment_id=str(
-                data.get("active_self_repair_experiment_id", "")
-            ),
-            active_repair_case_id=str(data.get("active_repair_case_id", "")),
-            repair_phase=str(data.get("repair_phase", "")),
-            repair_checkpoint_ref=str(data.get("repair_checkpoint_ref", "")),
             localized_blockers=[
                 dict(item)
                 for item in (data.get("localized_blockers", []) or [])
-                if isinstance(item, dict)
-            ],
-            pending_self_repair_promotions=[
-                dict(item)
-                for item in (
-                    data.get("pending_self_repair_promotions", []) or []
-                )
                 if isinstance(item, dict)
             ],
             task_failure_checkpoints={
@@ -1867,17 +1754,8 @@ class RunState:
                 self.execution_incident_budget_checkpoint
             ),
             "active_blocker": dict(self.active_blocker),
-            "active_self_repair_experiment_id": (
-                self.active_self_repair_experiment_id
-            ),
-            "active_repair_case_id": self.active_repair_case_id,
-            "repair_phase": self.repair_phase,
-            "repair_checkpoint_ref": self.repair_checkpoint_ref,
             "localized_blockers": [
                 dict(item) for item in self.localized_blockers
-            ],
-            "pending_self_repair_promotions": [
-                dict(item) for item in self.pending_self_repair_promotions
             ],
             "task_failure_checkpoints": {
                 key: dict(value)

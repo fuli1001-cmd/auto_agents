@@ -151,16 +151,18 @@ def test_extending_a_parent_preserves_owned_child_limits(tmp_path):
 
 
 def test_budget_extension_does_not_manufacture_business_progress(tmp_path):
-    from auto_agents.control.observer import step_history
+    def step_history(store):
+        with store.connect() as db:
+            return db.execute("SELECT id, data FROM events WHERE event = 'step_entered' ORDER BY id").fetchall()
     store = Store(tmp_path)
     work = store.create_workflow("run", "Keep root goal", "source")
     work = store.transition(work, "RUNNING", phase="prototype_prepare")
     for _ in range(3):
         store.event(work["id"], "step_entered", {"step_id": work["id"] + ":prototype_prepare", "phase": "prototype_prepare", "work_id": work["id"], "progress_seq": 0})
     work = store.transition(work, "BLOCKED", failure={"category": "verification", "code": "prototype_scope"})
-    before = step_history(store, work["workflow"])
+    before = step_history(store)
     store.extend_budget(work, 30, reason="Extend financial allowance only")
-    assert step_history(store, work["workflow"]) == before
+    assert step_history(store) == before
 
 
 @pytest.mark.parametrize("workflow_limit", [None, 1])
@@ -192,7 +194,7 @@ def test_public_budget_extension_is_explicit_idempotent_and_dispatches_no_models
     args = ["extend-budget", "--project", str(root), "--session", work["id"], "--limit", "30", "--reason", "User authorized 30 calls"]
     monkeypatch.setattr(cli, "Engine", lambda *args, **kwargs: pytest.fail("Budget extension dispatched the engine"))
     if subprocess_cli:
-        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "AUTO_AGENTS_NO_SUPERVISOR": "1", "AUTO_AGENTS_PINNED_RUNTIME": "fixture"}
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
         completed = subprocess.run([sys.executable, "-m", "auto_agents", *args], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
         assert completed.returncode == 0, completed.stderr + completed.stdout
         result = json.loads(completed.stdout)
@@ -220,6 +222,5 @@ def test_budget_command_uses_the_public_entrypoint_without_selecting_an_old_runt
     root = project(tmp_path)
     store = Store(root)
     work = store.create_workflow("fix", "Keep goal", "source")
-    monkeypatch.setattr(bootstrap, "select_runtime", lambda *args: pytest.fail("Budget command selected another runtime"))
     assert bootstrap.main(["extend-budget", "--project", str(root), "--session", work["id"], "--limit", "30", "--reason", "User authorized 30 calls"]) == 0
     assert json.loads(capsys.readouterr().out)["max_calls"] == 30

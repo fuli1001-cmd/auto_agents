@@ -19,48 +19,6 @@ def _json(path):
     return json.loads(Path(path).read_text())
 
 
-def delivered_repair_candidates(root, db):
-    """Cancellation is not delivery. Release ancestors only after durable handoff."""
-    jobs = {row[0]: row[1] for row in db.execute('SELECT id,state FROM jobs')}
-    delivered = set()
-    for identity, state in jobs.items():
-        receipt = root / 'jobs' / identity / 'source-delivery.json'
-        if state != 'completed' or not receipt.is_file():
-            continue
-        value = _json(receipt)
-        ref = value.get('retained_ref', '')
-        if not ref.startswith('refs/auto-agents/delivered/'):
-            continue
-        commit = subprocess.run(['git', '-C', str(root / 'engine.git'), 'rev-parse', '--verify', ref],
-                                capture_output=True, text=True, timeout=5)
-        if commit.returncode or commit.stdout.strip() != value.get('commit'):
-            continue
-        current, seen = identity, set()
-        while current in jobs and current not in seen:
-            seen.add(current)
-            delivered.add(current)
-            imported = root / 'jobs' / current / 'prior-repair-import.json'
-            if not imported.is_file():
-                break
-            incoming = _json(imported)
-            ancestor = incoming.get('source_commit')
-            if not isinstance(ancestor, str) or len(ancestor) not in {40, 64}:
-                break
-            contained = subprocess.run(['git', '-C', str(root / 'engine.git'), 'merge-base',
-                                        '--is-ancestor', ancestor, value['commit']], capture_output=True, timeout=5)
-            if contained.returncode:
-                break
-            current = incoming.get('source_job')
-    return delivered
-
-
-def retained_repair_candidates(root, db):
-    delivered = delivered_repair_candidates(root, db)
-    return any(state == 'cancelled' and identity not in delivered
-               and (root / 'jobs' / identity / 'continuous/repair').exists()
-               for identity, state in db.execute('SELECT id,state FROM jobs'))
-
-
 def project_protection(project, *, recovery=True):
     deadline = time.monotonic() + 0.5
     root = Path(project)
@@ -233,18 +191,12 @@ def deletion_guard(row, *, store=None):
         if metadata.get("project"):
             key = hashlib.sha256(metadata["project"].encode()).hexdigest()
             locks.append(Path(metadata["project"]) / ".auto-agents/state/run.lock")
-        if metadata.get("repair_root"):
-            locks.append(Path(metadata["repair_root"]) / "repository.lock")
         if metadata.get("lock_path"):
             locks.append(Path(metadata["lock_path"]))
         for path in locks:
             path.parent.mkdir(parents=True, exist_ok=True)
             handle = stack.enter_context(path.open("a+"))
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if metadata.get('candidate_lifecycle'):
-            from .artifact_workflow import candidate_repair_guard
-            from .artifact_store import ArtifactStore
-            stack.enter_context(candidate_repair_guard(store or ArtifactStore(), row))
         if metadata.get("proof_database"):
             db = stack.enter_context(contextlib.closing(sqlite3.connect(Path(metadata["proof_database"]).as_uri() + "?mode=rw", uri=True, timeout=0.1)))
             db.execute("BEGIN IMMEDIATE")

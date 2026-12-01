@@ -1,15 +1,13 @@
-"""Version 2 process protocol, independent of the optional watcher store."""
+"""Business status, portable snapshots and failure diagnostics."""
 
 from pathlib import Path
 import json
-import os
 import shutil
 import sqlite3
 import uuid
 
 from .store import Store
 from .types import canonical, digest, ControlError
-from .migration import migrate
 
 
 def status(project):
@@ -384,54 +382,43 @@ def snapshot_source(project, destination):
             shutil.copy2(source, target)
 
 
-def checkpoint(project, argv, work_id, error):
-    store = Store(project)
+def record_engine_failure(store, error, *, provider=None, auto_approve=False):
+    if error.category not in {"engine", "unknown"}:
+        return None
+    root = store.meta("active_root")
+    if not root:
+        return None
+    work = store.work(root)
+    if work["status"] in {"COMPLETED", "CANCELLED"}:
+        return None
+    if work["status"] != "BLOCKED":
+        store.transition(work, "BLOCKED", failure=error.to_dict())
+    return failure_diagnostics(store, root, error, provider=provider, auto_approve=auto_approve)
+
+
+def failure_diagnostics(store, work_id, error=None, *, provider=None, auto_approve=False):
+    from .display import resume_command
+    from ..diagnostic_redaction import sanitize
+
     work = store.work(work_id)
-    state = status(project)
+    visited = {work["id"]}
     while work["failure"].get("child_id"):
         child = store.work(work["failure"]["child_id"])
-        if child["parent"] != work["id"]:
+        if child["parent"] != work["id"] or child["id"] in visited:
             raise ControlError(
-                "checkpoint", "Failure attribution belongs to another parent"
+                "diagnostics", "Failure attribution belongs to another parent"
             )
+        visited.add(child["id"])
         work = child
+    if error is None:
+        failure = work["failure"]
+        error = ControlError(
+            failure["code"], failure["message"], category=failure["category"],
+            details=failure.get("details"),
+        )
     work_id = work["id"]
     root = store.workflow(work["workflow"])["root"]
     selected = store.work(root)
-    invocation = [selected["mode"].replace("_", "-")]
-    index = 1
-    discard = {
-        "--session",
-        "--workflow",
-        "--run",
-        "--goal",
-        "--spec-file",
-        "--verify-command",
-        "--max-provider-calls",
-    }
-    while index < len(argv):
-        arg = argv[index]
-        if arg.split("=", 1)[0] in discard:
-            index += 1 if "=" in arg else 2
-            continue
-        invocation.append(arg)
-        index += 1
-    invocation += ["--session", root]
-    token = {
-        "schema": 2,
-        "project": str(store.project),
-        "argv": invocation,
-        "root_id": root,
-        "work_id": work_id,
-        "step_id": work_id + ":" + work["phase"],
-        "contract_id": work["contract"],
-        "state_identity": state["identity"],
-    }
-    directory = store.project / ".auto-agents/state/resume-checkpoints"
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / (uuid.uuid4().hex + ".json")
-    path.write_text(canonical(token))
-    from ..diagnostic_redaction import sanitize
 
     def redacted(value):
         if isinstance(value, dict):
@@ -441,115 +428,19 @@ def checkpoint(project, argv, work_id, error):
         return sanitize(value) if isinstance(value, str) else value
 
     fault = {
-        "category": error.category if isinstance(error, ControlError) else "engine",
-        "type": (
-            error.details.get("exception_type", type(error).__name__)
-            if isinstance(error, ControlError)
-            else type(error).__name__
-        ),
+        "category": error.category,
+        "type": error.details.get("exception_type", type(error).__name__),
         "message": str(error),
-        "step_id": token["step_id"],
-        "resume_token": str(path),
-        "evidence": error.details if isinstance(error, ControlError) else {},
+        "root_id": root,
+        "work_id": work_id,
+        "step_id": work_id + ":" + work["phase"],
+        "resume_command": resume_command(store.project, selected, provider=provider, auto_approve=auto_approve),
+        "evidence": error.details,
     }
     fault = redacted(fault)
-    diagnostic = path.with_suffix(".diagnostics.json")
+    directory = store.project / ".auto-agents/state/diagnostics"
+    directory.mkdir(parents=True, exist_ok=True)
+    diagnostic = directory / (uuid.uuid4().hex + ".json")
     diagnostic.write_text(canonical(fault))
     fault["diagnostics_path"] = str(diagnostic)
     return fault
-
-
-def resume_check(project, token_path):
-    if (
-        os.environ.get("AUTO_AGENTS_OFFLINE_RESUME") != "1"
-        or os.environ.get("AUTO_AGENTS_WATCH_ISOLATED") != "1"
-        or not Path("/.dockerenv").exists()
-    ):
-        raise ControlError(
-            "isolation", "resume-check requires the credential-free offline container"
-        )
-    token = json.loads(Path(token_path).read_text())
-    project = Path(project).resolve()
-    if token.get("schema") != 2 or token.get("project") != str(project):
-        raise ControlError("checkpoint", "Checkpoint project or schema differs")
-    current = status(project)
-    if current["identity"] != token["state_identity"]:
-        return {
-            "ok": False,
-            "category": "state",
-            "reason": "Resume checkpoint changed",
-            "blocked_step_cleared": False,
-            "external_calls": 0,
-        }
-    from ..config import load_project_config
-    from .engine import Engine
-
-    store = Store(project)
-    work = store.work(token["work_id"])
-    if work["contract"] != token["contract_id"]:
-        raise ControlError("checkpoint", "Retained contract changed")
-    engine = Engine(
-        project,
-        store,
-        load_project_config(project),
-        offline=True,
-        auto_approve=True,
-        print_fn=lambda *a: None,
-    )
-    before_contracts = {w["id"]: store.contract(w["contract"]) for w in store.works()}
-    before_budgets = {
-        w["id"]: (w["max_calls"], store.workflow(w["workflow"])["max_calls"])
-        for w in store.works()
-    }
-    result = engine.resume(token["root_id"])
-    failure = result["failure"]
-
-    def constraints(identity, previous):
-        current = store.contract(store.work(identity)["contract"])
-        fields = (
-            "workflow_id",
-            "work_id",
-            "mode",
-            "goal",
-            "source",
-            "authorization",
-            "inputs",
-            "parent_contract",
-        )
-        return (
-            all(getattr(previous, k) == getattr(current, k) for k in fields)
-            and (not previous.checks or previous.checks == current.checks)
-            and (not previous.scope or previous.scope == current.scope)
-        )
-
-    preserved = all(constraints(k, v) for k, v in before_contracts.items())
-    preserved = preserved and all(
-        (
-            store.work(k)["max_calls"],
-            store.workflow(store.work(k)["workflow"])["max_calls"],
-        )
-        == v
-        for k, v in before_budgets.items()
-    )
-    visited = {x["step_id"] for x in engine.visited}
-    progressed = (
-        store.work(token["work_id"])["phase"] != work["phase"]
-        or store.work(token["work_id"])["status"] == "COMPLETED"
-    )
-    cleared = (
-        failure.get("category") == "offline"
-        and preserved
-        and token["step_id"] in visited
-        and progressed
-    )
-    return {
-        "ok": cleared,
-        "blocked_step_cleared": cleared,
-        "external_calls": 0,
-        "retained_constraints": preserved,
-        "category": failure.get("category", "state"),
-        "type": failure.get("details", {}).get("exception_type", "ControlError"),
-        "reason": failure.get("message", ""),
-        "steps": engine.visited,
-        "next_operation": failure.get("details"),
-    }

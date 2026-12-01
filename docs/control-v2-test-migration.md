@@ -27,7 +27,6 @@ as a workaround to approval review.
 | Public fault summary and complete saved diagnostics | original test_terminal_failure_output, rewritten in place |
 | One-way migration and missing historical proof refusal | test_control_migration and the SDGP rehearsal |
 | Settled cleanup, symlink/inode checks, live cache and unknown lease retention | test_control_cleanup, test_control_boundaries, existing storage/artifact tests |
-| Independent optional watcher and credential-free offline recovery | test_watch_invocation, test_external_maintenance, test_control_docker_recovery (explicit local image) |
 | Existing acceptance cannot adopt development or a historical backlog | test_control_acceptance_scope, test_control_convergence |
 | Confirmed native output survives rejection without redispatch or budget changes | test_control_convergence |
 | Real browser/runtime failure, focused fix and same-project continuation | test_control_runtime_chain (required release gate with local tools) |

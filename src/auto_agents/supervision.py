@@ -103,8 +103,7 @@ class ProgressSupervisor:
         self.repeat_count = 0
         self.last_loop_fingerprint = ""
         self.seen_semantic_fingerprints: set[str] = set()
-        self.trusted_progress = (request.purpose == "self_repair"
-                                 or bool(request.progress_evidence_path and request.progress_expected_checks))
+        self.trusted_progress = bool(request.progress_evidence_path and request.progress_expected_checks)
         self.seen_verified_checkpoints = self._trusted_checkpoints() if self.trusted_progress else set()
         self.forced_reason = ""
         self.events: Deque[Dict[str, object]] = deque(maxlen=50)

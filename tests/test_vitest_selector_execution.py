@@ -1,9 +1,6 @@
 import json
-import os
 import shlex
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -41,14 +38,9 @@ def test_selector_compilation_preserves_unicode_escaping_and_existing_filters():
 def _prepare_real_vitest(tmp_path, monkeypatch):
     monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path / 'data'))
     monkeypatch.setenv('npm_config_cache', str(tmp_path / 'npm-cache'))
-    # The supervisor prepares the pinned verification toolchain beside Python.
-    tools = Path(sys.prefix) / 'verification-tools'
-    roots = [p.parent.parent for p in tools.glob('*/node_modules/vitest/package.json')]
-    if not roots:
-        from auto_agents.verification_dependencies import require_verification_executable
-        binary = require_verification_executable('vitest')
-        roots = [Path(binary).resolve().parent.parent]
-    (tmp_path / 'node_modules').symlink_to(roots[0], target_is_directory=True)
+    from auto_agents.verification_dependencies import require_verification_executable
+    binary = Path(require_verification_executable('vitest')).resolve()
+    (tmp_path / 'node_modules').symlink_to(binary.parent.parent, target_is_directory=True)
     (tmp_path / 'package.json').write_text('{"type":"module"}')
 
 
@@ -75,13 +67,6 @@ def test_compiled_selectors_execute_exact_tests_with_real_vitest(tmp_path, monke
     result = run_gate_plan([repeated_filters], [], tmp_path, collect_all=True, command_timeout_seconds=60)
     assert result.ok, result.summary
     assert sorted((tmp_path / 'executed.txt').read_text().splitlines()) == ['a.test.js::one [x]', 'a.test.js::two']
-
-
-# Keep the selectors recorded in retained repair contracts executable.
-test_multiple_selectors_compile_without_repeated_single_value_options = test_multiple_selectors_preserve_file_and_test_name_pairing
-test_compilation_preserves_file_selector_pairs_and_name_semantics = test_selector_compilation_preserves_unicode_escaping_and_existing_filters
-test_compiled_multiple_selectors_execute_with_real_vitest = test_compiled_selectors_execute_exact_tests_with_real_vitest
-test_real_vitest_selection_excludes_cross_file_matches = test_compiled_selectors_execute_exact_tests_with_real_vitest
 
 
 @pytest.mark.parametrize('selector', ['fails', 'missing'])

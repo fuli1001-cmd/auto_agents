@@ -26,7 +26,7 @@ from typing import Dict, Mapping, Optional, TextIO
 from uuid import uuid4
 
 from .diagnostic_output import OutputCapture, atomic_json, clean_payload, now, redact, plain_text
-from .reporting_messages import user_text, REPAIR_PHASES
+from .reporting_messages import user_text
 from .execution_display import ActionLine, Activity, CheckSet, ExecutionDisplay, action_name, check_name, text as display_text
 
 
@@ -79,12 +79,7 @@ _MESSAGES = {
     "heartbeat": ("仍在{stage}", "Still in {stage}"),
     "diagnostics": ("诊断记录：{path}", "Diagnostics: {path}"),
     "capture.failed": ("诊断记录不完整：{error}", "Diagnostic recording is incomplete: {error}"),
-    "repair.phase": ("正在修复 auto_agents：{phase}", "Repairing auto_agents: {phase}"),
-    "repair.candidate_started": ("修复候选 {candidate}：沿用 {parent}，组件 {component}，剩余问题 {remaining}", "Repair candidate {candidate}: parent={parent}, component={component}, remaining findings={remaining}"),
-    "repair.progress": ("本轮新增验证进展 {gained} 项，历史累计 {total} 项；下一步：{action}", "Verified progress: {gained} new, {total} historical; next action: {action}"),
-    "repair.candidate_result": ("修复候选 {candidate}：{status}；{reason}（本轮 {duration}，累计 {total}）", "Repair candidate {candidate}: {status}; {reason} (attempt {duration}, total {total})"),
     "session.restored": ("已恢复 {mode} 会话 {session_id}；恢复记录：{receipt}", "Restored {mode} session {session_id}; restoration receipt: {receipt}"),
-    "repair.checks": ("修复验证：{suite}，已执行 {completed}/{total} 组检查", "Repair validation: {suite}, {completed}/{total} check groups executed"),
     "verification.started": ("正在验证：{context}", "Verifying: {context}"),
     "verification.finished": ("验证结束：已结束 {completed}/{total} 项，通过 {passed}，失败 {failed}，取消 {cancelled}", "Verification finished: {completed}/{total}; passed {passed}, failed {failed}, cancelled {cancelled}"),
     "invocation.stopped": ("本次执行已结束，仍有待办任务", "This invocation has ended; work remains"),
@@ -96,13 +91,6 @@ _MESSAGES = {
     "clock": ("本次执行时间：{date}", "Invocation time: {date}"),
     "verify.passed": ("最终验收通过", "Final verification passed"),
     "verify.failed": ("最终验收未通过；下一步：{route}", "Final verification did not pass; next: {route}"),
-    "repair.eligible": ("诊断已完成，将启动 auto_agents 自动修复", "Diagnosis completed; automatic auto_agents repair will start"),
-    "repair.not_eligible": ("诊断已完成，本次不会启动自动修复；详情已保存", "Diagnosis completed; automatic repair will not start for this issue; details are saved"),
-    "repair.request_accepted": ("引擎修复请求已通过接管检查，将提交独立控制进程", "Engine request admitted; submitting to the independent supervisor"),
-    "repair.request_rejected": ("引擎修复请求未通过归属或授权检查；详情已保存", "Engine request failed ownership or authorization checks; details are saved"),
-    "repair.resume_pending": ("修复已通过验证，正在准备恢复原任务", "The repair passed validation; preparing to resume the original task"),
-    "diagnosis.unavailable": ("诊断服务暂不可用，详情已保存", "The diagnosis provider is unavailable; details are saved"),
-    "diagnosis.review_incomplete": ("根因调查已完成，复核未完成；调查报告已保留，本次不启动自动修复", "Investigation completed; independent review is incomplete. Evidence is preserved; automatic repair will not start"),
     "command.completed": ("本次操作已完成", "This operation is complete"),
     "command.failed": ("本次操作已停止，诊断记录已保存", "This operation stopped; diagnostics are saved"),
 }
@@ -121,14 +109,6 @@ def _concise_message(kind: str, message: str, language: str) -> str:
             message = '\n'.join(line for line in message.splitlines()
                                 if not re.match(r'^\s*(ROUTE_WORKFLOW|NEED_USER_ASSIST|GOAL_ACHIEVED|BUG_FOUND)\b', line))
         return message.strip()
-    if kind == 'repair.phase' or kind == 'repair.checks':
-        return message
-    if kind == 'repair.control' and message.startswith('详细日志：'):
-        return ''  # A diagnostic location is not a new recovery transition.
-    if kind.startswith('repair.'):
-        if '受阻' in message or 'failed' in message.lower():
-            return '当前状态：恢复受阻' if zh else 'Status: Recovery blocked'
-        return '当前状态：正在恢复任务' if zh else 'Status: Recovering the task'
     if kind.startswith(('verification.', 'verify.', 'stage.', 'task.', 'plan.')) or kind in {
         'heartbeat', 'run.resumed', 'invocation.stopped', 'release.pending',
         'provider.current', 'provider.recovering', 'provider.unavailable',
@@ -156,7 +136,6 @@ class ProgressSnapshot:
     tasks: Dict[str, dict] = field(default_factory=dict)
     task_order: list[str] = field(default_factory=list)
     stages: Dict[str, str] = field(default_factory=dict)
-    repair: str = ""
     checks: Dict[str, int] = field(default_factory=dict)
 
     @property
@@ -283,7 +262,7 @@ class ConsolePresenter:
         for task_id in list(reporter.action_lines):
             self.finish_action(reporter, task_id)
 
-    def start_action(self, reporter: "Reporter", task_id: str, name: str, timestamp: str, *, repair: bool = False) -> None:
+    def start_action(self, reporter: "Reporter", task_id: str, name: str, timestamp: str) -> None:
         with reporter._lock, self._lock:
             self.finish_action(reporter, task_id)
             self._ensure_started()
@@ -291,7 +270,7 @@ class ConsolePresenter:
             if parallel:
                 for row in reporter.action_lines.values():
                     row.contextual = True
-            row = ActionLine(name, timestamp, task_id, self._live is not None, parallel, repair)
+            row = ActionLine(name, timestamp, task_id, self._live is not None, parallel)
             reporter.action_lines[task_id] = row
             if not row.live:
                 self.show(reporter, row.message, timestamp=timestamp)
@@ -395,8 +374,6 @@ class ConsolePresenter:
                 f"{'处理中' if zh else 'Active'} {active_count}  "
                 f"{'待开始' if zh else 'Pending'} {pending}  {'受阻' if zh else 'Blocked'} {blocked}"
             )
-        if snapshot.repair:
-            lines.append(snapshot.repair)
         if snapshot.checks:
             c = snapshot.checks
             lines.append(f"{'检查' if zh else 'Checks'} {c.get('completed', 0)}/{c.get('total', 0)}"
@@ -496,8 +473,6 @@ class Reporter:
         self._last_snapshot = ""
         self._session_view = ""
         self._session_problem = ""
-        self._repair_problem = ""
-        self._repair_topic = ""
         self._problem_headings = set()
         self._persisted_stage = ""
         self._announced_plan = ""
@@ -563,8 +538,6 @@ class Reporter:
             self._last_snapshot = ""
             self._session_view = ""
             self._session_problem = ""
-            self._repair_problem = ""
-            self._repair_topic = ""
             self._persisted_stage = ""
             self._announced_plan = ""
             self.active_tasks.clear()
@@ -572,9 +545,6 @@ class Reporter:
             self.display = ExecutionDisplay()
             self._task_headings.clear()
             self._action_failures.clear()
-            self._repair_display_identity = None
-            self._repair_display_managed = False
-            self._repair_display_cursor = (None, 0)
             previous = _read_json(root / "diagnostics.json")
             artifacts = previous.get("artifacts", {})
             self._artifacts = {
@@ -607,7 +577,7 @@ class Reporter:
     def preserve_subject(self):
         saved_actions = dict(self.action_lines)
         saved_headings = dict(self._task_headings)
-        saved_session = (self._session_view, self._session_problem, self._repair_problem, self._repair_topic)
+        saved_session = (self._session_view, self._session_problem)
         previous = (self.root, self.snapshot, self._artifacts, dict(self.active_tasks), self._last_snapshot,
                     self._announced_plan, set(self._invalidated_stages), self._persisted_stage, self.display,
                     dict(self._lane_tokens))
@@ -630,7 +600,7 @@ class Reporter:
                     attach_run_file_logger(logger, root / "run.log")
                 self.presenter.focus = self
                 self._task_headings = saved_headings
-                self._session_view, self._session_problem, self._repair_problem, self._repair_topic = saved_session
+                self._session_view, self._session_problem = saved_session
                 self.event("subject.returned", {"child": str(child_root)})
                 for task_id, row in saved_actions.items():
                     if not task_id and snapshot.kind in {'collab', 'fix'} and snapshot.status == 'waiting_child':
@@ -708,7 +678,7 @@ class Reporter:
                 if (owner._closed or self._closed or owner._handed_off or not self._current_lane()
                         or owner.display is not display or display.activities.get(task_id) is not activity):
                     return
-                if owner.snapshot.status in _TERMINAL and not owner.snapshot.repair:
+                if owner.snapshot.status in _TERMINAL:
                     return
                 kind = metadata.get("kind")
                 mode = metadata.get("capture_mode")
@@ -831,33 +801,6 @@ class Reporter:
             return name, 'finish'
         if kind in {"task.blocked", "verification.interrupted", "verify.failed"}:
             return message, "finish"
-        if kind == "repair.phase":
-            name = str(data.get('phase', ''))
-            return ("[自修复] " if zh else "[Self-repair] ") + name, "start"
-        if kind in {'repair.request_accepted', 'repair.resume_pending'}:
-            name = (('准备开始' if zh else 'Preparing to start')
-                    if kind == 'repair.request_accepted' else
-                    ('工具修复已通过检查，准备继续原任务' if zh else
-                     'Tool repair checked; preparing to continue the original task'))
-            return ('[自修复] ' if zh else '[Self-repair] ') + name, 'start'
-        if kind in {'repair.eligible', 'repair.not_eligible', 'diagnosis.unavailable', 'diagnosis.review_incomplete'}:
-            owner.presenter.finish_actions(owner)
-            owner.display = ExecutionDisplay()
-            owner.snapshot.repair = ''
-            if kind == 'repair.eligible':
-                return ('[自修复] 已找到原因，准备修复' if zh else
-                        '[Self-repair] Cause identified; preparing repair'), ''
-            if kind in {'diagnosis.unavailable', 'diagnosis.review_incomplete'}:
-                return ('[自修复] 诊断未完成，本次未启动修复' if zh else
-                        '[Self-repair] Diagnosis incomplete; no repair started'), ''
-            return ('[自修复] 检查已结束，本次未启动修复' if zh else
-                    '[Self-repair] Investigation ended; no repair started'), ''
-        if kind == 'repair.action':
-            return message, 'finish' if data.get('terminal') else 'start'
-        if kind == 'repair.progress':
-            return message, ''
-        if kind == 'repair.control' and getattr(owner, '_repair_display_managed', False):
-            return '', ''  # Full control details remain in events.jsonl.
         if kind == "stage.retry":
             return str(data["stage"]), "start"
         if kind == "plan.changed":
@@ -865,7 +808,7 @@ class Reporter:
                     f"Plan changed: {data['before']} → {data['total']} tasks"), ""
         if kind == "status" and "state_status" in data and data["state_status"] not in _TERMINAL:
             return ("", "") if owner.snapshot.kind == "run" else (str(data["status"]), "start")
-        if kind in {"heartbeat", "plan.ready", "task.output_received", "verification.progress", "verification.check_failed", "repair.checks"}:
+        if kind in {"heartbeat", "plan.ready", "task.output_received", "verification.progress", "verification.check_failed"}:
             return "", ""
         if kind in {"stage.rewind", "command.failed", "invocation.stopped"} or kind == "status":
             owner.presenter.finish_actions(owner)
@@ -883,9 +826,6 @@ class Reporter:
         output_root = owner.root if current_lane or self.root is None else self.root
         timestamp = now()
         message = plain_text(message)
-        if audience == 'user' and kind in {'repair.phase', 'repair.request_accepted', 'repair.eligible'}:
-            self._problem_heading('[自修复]' if self.language == 'zh' else '[Self-repair]', owner._repair_problem,
-                                  owner._repair_topic)
         visible, transition = "", ""
         with owner._lock:
             if owner._closed or self._closed:
@@ -908,7 +848,7 @@ class Reporter:
                 else:
                     owner._last_user_notice = notice
             name = visible
-            if visible and not visible.startswith('[') and (transition or kind.startswith(("task.", "verification."))) and kind != "task.heading" and not kind.startswith('repair.'):
+            if visible and not visible.startswith('[') and (transition or kind.startswith(("task.", "verification."))) and kind != "task.heading":
                 context = display_text(task_id) + " · " if task_id and len(owner.active_tasks) > 1 else ""
                 visible = "    " + context + visible
             owner._sequence += 1
@@ -943,7 +883,7 @@ class Reporter:
                             return
                         owner.presenter._problem_headings = seen | {key}
                     if transition == "start":
-                        owner.presenter.start_action(owner, task_id, name, timestamp, repair=kind.startswith('repair.'))
+                        owner.presenter.start_action(owner, task_id, name, timestamp)
                     else:
                         owner.presenter.show(owner, visible, timestamp=timestamp)
 
@@ -980,11 +920,6 @@ class Reporter:
             return
         self._last_exception = error
         owner = self.parent or self
-        route = getattr(error, 'route_payload', None)
-        if isinstance(route, dict):
-            from .workflow_display import problem, repair_topic
-            owner._repair_problem = problem(route, self.language)
-            owner._repair_topic = repair_topic({'invocation': {'engine_route': route}})
         with owner._lock:
             if self._current_lane():
                 if self.lane_task:
@@ -1013,7 +948,6 @@ class Reporter:
             self.snapshot.checks = {}
             self.snapshot.stage = stage
             self.snapshot.status = "running"
-            self.snapshot.repair = ""
         self.emit("stage.started", stage=_label(stage, self.language))
 
     @_synchronized
@@ -1098,7 +1032,6 @@ class Reporter:
             current.stage = self.snapshot.stage
         self._persisted_stage = state.current_stage
         current.goal = self.snapshot.goal or current.goal
-        current.repair = self.snapshot.repair
         current.checks = self.snapshot.checks
         encoded = json.dumps(current.__dict__, sort_keys=True)
         if encoded == self._last_snapshot:
@@ -1228,83 +1161,6 @@ class Reporter:
         self.event('workflow.problem', {'console_key': console_key, 'problem': detail}, audience='user',
             message=tag + (' 问题：' if self.language == 'zh' else ' Issue: ') + detail)
 
-    @_synchronized
-    def repair(self, phase: str, **data: object) -> None:
-        if not self.snapshot.repair:
-            self.presenter.finish_actions(self)
-            self.display = ExecutionDisplay()
-            self.active_tasks.clear()
-        pair = REPAIR_PHASES.get(phase, ("处理当前修复步骤", "working on the current repair step"))
-        rendered = pair[0 if self.language == "zh" else 1]
-        self.snapshot.repair = self.message("repair.phase", phase=rendered)
-        self.emit("repair.phase", phase=rendered, phase_id=phase, **data)
-
-    @_synchronized
-    def repair_update(self, job: dict, subscriber: dict) -> None:
-        """Refresh one live action from supervisor observations, never its leases."""
-        from .maintenance_display import observation
-        owner = self.parent or self
-        owner.ensure_bound()
-        from .workflow_display import repair_problem, repair_topic
-        problem = repair_problem(job.get('payload') or {}, self.language)
-        if problem:
-            owner._repair_problem = problem
-            owner._repair_topic = repair_topic(job.get('payload') or {}, job.get('id'))
-        display = job.get('display') or {}
-        source = (job.get('id'), job.get('generation'))
-        prior_source, prior_sequence = getattr(owner, '_repair_display_cursor', (None, 0))
-        if display.get('transitions'):
-            # Preserve short actions that started and ended between status polls.
-            after = prior_sequence if source == prior_source else 0
-            for step in display.get('transitions', []):
-                if after < step['sequence'] < display.get('sequence', 0):
-                    self.repair_update({**job, 'state': 'repairing', 'display': {
-                        **step, 'historical': source != prior_source}}, {'state': 'waiting'})
-            # Terminal observations otherwise hide the last acceptance result.
-            if (job.get('state') != 'repairing' and display.get('phase') == 'acceptance_failed'
-                    and (source != prior_source or prior_sequence < display.get('sequence', 0))):
-                self.repair_update({**job, 'state': 'repairing', 'display': {
-                    **display, 'transitions': [], 'historical': source != prior_source}}, {'state': 'waiting'})
-        owner._repair_display_cursor = (source, display.get('sequence', 0))
-        observed = observation(job, subscriber, self.language)
-        owner._repair_display_managed = True
-        prefix = '[自修复] ' if self.language == 'zh' else '[Self-repair] '
-        name = observed['name']
-        identity = (observed['identity'], owner._repair_problem)
-        changed = identity != getattr(owner, '_repair_display_identity', None)
-        if changed:
-            owner._repair_plain_progress_at = time.monotonic()
-            prior = owner.action_lines.get('')
-            continuing = bool(prior and prior.name == prefix + name and not observed['terminal'])
-            if not continuing:
-                owner.presenter.finish_actions(owner)
-            owner.display = ExecutionDisplay()
-            owner.active_tasks.clear()
-            self._problem_heading(prefix.strip(), owner._repair_problem, owner._repair_topic)
-            owner._repair_display_identity = identity
-            owner.snapshot.repair = '' if observed['terminal'] else observed['name']
-            self.event('repair.action', {'name': name, 'terminal': observed['terminal']},
-                       audience='debug' if continuing else 'user', message=prefix + name)
-        if observed['terminal']:
-            owner.display = ExecutionDisplay()
-            return
-        counts = observed['checks']
-        if counts:
-            owner.display.checks['repair'] = CheckSet(counts=counts)
-        else:
-            owner.display.checks.pop('repair', None)
-        output_at = observed['output_at']
-        if isinstance(output_at, (int, float)):
-            owner.display.output_times[''] = time.monotonic() - max(0, time.time() - output_at)
-        # Interactive terminals update in place. Redirected output needs sparse
-        # progress observations so a long verification is visible in its log.
-        current = time.monotonic()
-        if (display.get('phase') == 'full_suite' and counts and counts.get('total')
-                and owner.presenter._live is None
-                and current - getattr(owner, '_repair_plain_progress_at', current) >= 60):
-            owner._repair_plain_progress_at = current
-            self.event('repair.progress', {'checks': counts}, audience='user',
-                       message=prefix + owner.display.suffix('', self.language))
 
     def plan(self, tasks: list) -> None:
         from .models import RunState

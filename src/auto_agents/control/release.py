@@ -77,7 +77,6 @@ def ensure_worker(project):
         return False
     env = {k: v for k, v in os.environ.items() if not k.startswith("AUTO_AGENTS_RUN_")}
     env.update(
-        AUTO_AGENTS_NO_SUPERVISOR="1",
         PYTHONPATH=str(Path(__file__).resolve().parents[2]),
     )
     # The worker starts after the foreground lock is released. Once idle, it

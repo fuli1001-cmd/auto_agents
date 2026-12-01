@@ -241,7 +241,7 @@ def diagnostic_attachments(project_root: Path, run_id: str = "") -> list[dict]:
                 if path.name == "diagnostics.json":
                     indexes.append(path)
                 elif "diagnostic-output" in relative.parts and path.name in {"attempt.json", "stdout.txt", "stderr.txt"}:
-                    if str(entry.get("stage", "")).startswith(("self_repair", "root-cause")):
+                    if str(entry.get("stage", "")).startswith("root-cause"):
                         continue
                     # Attempt metadata includes observation timestamps. Keep them
                     # available locally but do not make them certificate inputs.

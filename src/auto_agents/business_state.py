@@ -77,7 +77,7 @@ class BusinessStore:
         self.root.mkdir(parents=True, exist_ok=True)
         ignore = self.project / '.auto-agents/.gitignore'
         patterns = ['state/business.sqlite3*', 'state/run.lock*', 'state/run.processes*',
-                    'state/resume-checkpoints/', 'state/legacy-archive/']
+                    'state/diagnostics/', 'state/legacy-archive/']
         existing = ignore.read_text() if ignore.exists() else ''
         missing = [item for item in patterns if item not in existing.splitlines()]
         if missing:
@@ -226,8 +226,6 @@ def write_projection(path, value, *, expected=None):
     _references.set(refs)
     from .io_utils import _atomic_write
     _atomic_write(Path(path), canonical(value) + '\n')
-    from .supervision_api import observe_record
-    observe_record(project, relative, value)
     return reference
 
 

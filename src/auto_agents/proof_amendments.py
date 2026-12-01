@@ -218,7 +218,7 @@ def inputs(session, state):
         'requirements': requirements, 'changes': changes, 'delta': delta,
         'reviewer': {'provider': session.orch.config.active_provider,
                      'configuration': digest(session.orch.config.providers[session.orch.config.active_provider].to_dict()),
-                     'effort': session.orch.config.efforts.get('self_repair_review', 'max')}}
+                     'effort': session.orch.config.efforts.get('proof_review', 'max')}}
 
 
 def _store(session, value):
@@ -396,12 +396,11 @@ def ensure(session, state):
         session._print('正在复用已保存的审核回答；保留现有候选。' if saved.get('reply')
                        else '正在独立审核测试修订；保留现有候选。')
         if not saved.get('reply'):
-            registration = getattr(session.orch, '_repair_registration', None)
             from .proof_review_prompt import render
             evidence = render(store, value)
             store.transition(saved, status='dispatched', model_calls=saved['model_calls'] + 1)
             request = AgentRequest(stage='proof_review', purpose='proof_review',
-                effort=session.orch.config.efforts.get('self_repair_review', 'max'),
+                effort=session.orch.config.efforts.get('proof_review', 'max'),
                 prompt=('Independently review this exact test amendment against the original approved goal and frozen '
                     'requirements. Do not edit files, run product code, or contact content providers. Inspect the entire '
                     'delta. Approve only if all revised expectations are justified by existing requirements and the '

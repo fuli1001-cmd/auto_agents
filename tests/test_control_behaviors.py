@@ -16,8 +16,7 @@ from auto_agents.control import (
 from auto_agents.control.engine import Engine
 from auto_agents.control.effects import Verifier, compile_checks, parse_reply
 from auto_agents.control.cli import main
-from auto_agents.control.api import status, snapshot, checkpoint
-from auto_agents.control.observer import milestones
+from auto_agents.control.api import status, snapshot
 from auto_agents.control import cleanup
 from auto_agents.models import ProjectConfig
 from auto_agents.config import save_project_config

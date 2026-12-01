@@ -93,39 +93,6 @@ def project():
         with patch('auto_agents.orchestrator.changed_entries', side_effect=entries), patch('auto_agents.git_ops.changed_entries', side_effect=entries), patch.object(orch, '_cleanup_ephemeral_tooling_artifacts'), patch.object(orch, '_call_with_failover', side_effect=lambda request: orch.adapter.run(request)):
             yield (root, orch, spec, trace, plan)
 
-@contextmanager
-def continuation_probe_project(*, research_required=False):
-    """Synthetic fixture for the controller's real continuation collector."""
-    from auto_agents.repair_runtime_identity import observe_engine
-    from auto_agents.repair_v2.boundary_driver import run_input_hashes
-    with project() as (root, orch, spec, trace, plan):
-        if research_required:
-            reference = '.auto-agents/docs/provider_references/current.md'
-            trace['requirements'][0].update(external_docs_required=True, provider_reference=reference)
-            plan['tasks'] = [task_for(trace['requirements'][0])]
-            write_json(requirements_trace_path(root), trace)
-            write_text(root / reference, '# Retained provider reference\nRequires research for the new contract.\n')
-            write_json(provider_references_lock_path(root), {'version': 1, 'references': {'current': {'path': reference, 'status': 'needs_refresh'}}})
-        plan['tasks'][0]['expected_test_migrations'] = [{'ref': 'tests/test_api.py::test_contract', 'change': 'Preserve the current API assertion.'}]
-        store = WorkflowStore(root)
-        workflow = store.create_root(WorkflowRef('run', 'retained-run'))
-        original, _ = retained_scope_run(root, spec, plan, workflow.workflow_id)
-        original_plan = load_task_plan(root)
-        frozen = run_input_hashes(root, original)
-        identity = orch._auto_agents_runtime_identity()
-        runtime = observe_engine(Path(identity['repository_root']), expected_commit=identity['repository_head'])
-        assert runtime['ok'], runtime['mismatches']
-        request = {'commit': runtime['commit'], 'invocation': {'run_id': original.run_id, 'workflow_id': workflow.workflow_id}}
-        state = orch.mark_self_repair_applied(runtime['commit'])
-        assert orch._resume_blocked_run(state)
-        save_run_state(root, state)
-        with ExitStack() as stack:
-            stack.enter_context(patch('auto_agents.orchestrator.ensure_repo'))
-            for name in ('_ensure_agent_instructions_synced', '_start_health_supervision', 'stop_health_supervision'):
-                stack.enter_context(patch.object(orch, name))
-            provider = stack.enter_context(patch.object(orch, '_call_with_failover', side_effect=AssertionError('no provider allowed')))
-            yield (root, orch, original, original_plan, request, runtime, frozen)
-            provider.assert_not_called()
 
 class IterationPlanScopeTests(unittest.TestCase):
 

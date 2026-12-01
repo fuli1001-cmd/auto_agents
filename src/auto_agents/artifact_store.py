@@ -21,7 +21,7 @@ DAY = 86400
 POLICY = {"scratch": DAY, "incomplete": DAY, "cache": 14 * DAY,
           "environment": 30 * DAY, "log": 30 * DAY, "evidence": 7 * DAY,
           "recovery": 7 * DAY, "worktree": 7 * DAY, "permanent": None}
-DEFAULT_BUDGETS = {"project": 10 << 30, "repair": 20 << 30, "worker": 30 << 30, "user": 5 << 30}
+DEFAULT_BUDGETS = {"project": 10 << 30, "worker": 30 << 30, "user": 5 << 30}
 
 
 def storage_root():
@@ -342,6 +342,8 @@ class ArtifactStore:
             self._save(row, "pin_changed")
 
     def protection(self, row):
+        if row["scope"].split(":", 1)[0] == "repair" or row["metadata"].get("repair_root"):
+            return "retired_resource"
         if row["kind"] == "permanent":
             return "permanent"
         if row["pin"]:
@@ -354,9 +356,6 @@ class ArtifactStore:
         reason = protection(row)
         if reason:
             return reason
-        if row['metadata'].get('candidate_lifecycle'):
-            from .artifact_workflow import repair_candidate_protection
-            return repair_candidate_protection(self, row)
         return ''
 
     def classify(self, row, now, pressure=False):

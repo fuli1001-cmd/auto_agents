@@ -16,14 +16,10 @@ from . import api, cleanup
 EXECUTION = {"run", "fix", "collab", "resume", "provider-resolve", "provider-research"}
 PUBLIC = {
     "business-status",
-    "execution-request",
     "snapshot",
-    "resume-check",
-    "checkpoint",
     "migrate-state",
     "reconcile-call",
     "extend-budget",
-    "quiesce",
     "capabilities",
 }
 
@@ -88,6 +84,8 @@ def main(argv=None):
             from ..bootstrap import print_failure
 
             print_failure(str(error), diagnostics=error.details.get("diagnostics_path"))
+            if error.details.get("resume_command"):
+                print("恢复命令：" + error.details["resume_command"], file=sys.stderr)
         return 3
     except (OSError, ValueError, RuntimeError) as error:
         emit({"ok": False, "error": {"category": "state", "message": str(error)}})
@@ -169,86 +167,67 @@ def invoke(argv=None):
     if args.command == "business-status":
         emit(api.status(project))
         return 0
-    if args.command == "execution-request":
-        from .invocation import request
-
-        emit(request(project, json.loads(Path(args.invocation).read_text())))
-        return 0
-    if args.command == "resume-check":
-        result = api.resume_check(project, args.resume_token)
-        emit(result)
-        return 0 if result["ok"] else 3
     if args.command == "stop":
         from ..run_lock import stop_project_run
 
         result, code = stop_project_run(project)
         emit(result)
         return code
-    if args.command == "quiesce":
-        from .process_api import quiesce
-
-        result = quiesce(project)
-        emit(result)
-        return 0 if result["ok"] else 3
     from ..run_lock import ProjectRunLock
 
-    try:
-        with ProjectRunLock(project):
-            prepared = None
-            selected = None
-            if args.command in EXECUTION:
-                from .invocation import selected_work
+    with ProjectRunLock(project):
+        prepared = None
+        selected = None
+        if args.command in EXECUTION or (args.command == "answer" and not args.no_resume):
+            from .invocation import selected_work
 
-                prepared = ready(project)
-                selected = selected_work(prepared, args)
-                root = (
-                    prepared.workflow(selected["workflow"])["root"] if selected else ""
+            prepared = ready(project)
+            selected = selected_work(prepared, args)
+            root = (
+                prepared.workflow(selected["workflow"])["root"] if selected else ""
+            )
+            prepared.set_meta("active_root", root)
+        try:
+            return dispatch(
+                project,
+                args,
+                store=prepared,
+                selected=selected,
+            )
+        except Exception as error:
+            if not isinstance(error, ControlError):
+                import traceback
+
+                error = ControlError(
+                    "engine_exception",
+                    str(error),
+                    category="engine",
+                    details={
+                        "exception_type": type(error).__name__,
+                        "traceback": traceback.format_exc(),
+                        "cause": getattr(error, "evidence", {}),
+                    },
                 )
-                prepared.set_meta("active_root", root)
-            from .observer import Observer
+            fault = None
+            if prepared is not None:
+                fault = api.record_engine_failure(
+                    prepared, error, provider=args.provider, auto_approve=args.auto_approve
+                )
+            if fault:
+                error.details.update(diagnostics_path=fault["diagnostics_path"], resume_command=fault["resume_command"])
+            raise error
+        finally:
+            if (
+                args.command in EXECUTION
+                and (project / ".auto-agents/state/business.sqlite3").exists()
+            ):
+                from .projection import current
 
-            with Observer(project) as observer:
-                try:
-                    return dispatch(
-                        project,
-                        args,
-                        arguments,
-                        store=prepared,
-                        selected=selected,
-                        observer=observer,
-                    )
-                except Exception as error:
-                    if not isinstance(error, ControlError):
-                        import traceback
-
-                        error = ControlError(
-                            "engine_exception",
-                            str(error),
-                            category="engine",
-                            details={
-                                "exception_type": type(error).__name__,
-                                "traceback": traceback.format_exc(),
-                                "cause": getattr(error, "evidence", {}),
-                            },
-                        )
-                    fault = observer.fault(error, arguments)
-                    if fault:
-                        error.details["diagnostics_path"] = fault["diagnostics_path"]
-                    raise error
-                finally:
-                    if (
-                        args.command in EXECUTION
-                        and (project / ".auto-agents/state/business.sqlite3").exists()
-                    ):
-                        from .projection import current
-
-                        if current(project):
-                            cleanup.collect(Store(project), git_gc=True)
-    except ControlError as error:
-        raise
+                if current(project):
+                    cleanup.collect(Store(project), git_gc=True)
 
 
-def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
+def dispatch(project, args, *, store=None, selected=None):
     from ..config import load_project_config, save_project_config
     from ..models import ProjectConfig
 
@@ -312,23 +291,6 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
                 ],
             }
         emit(result)
-        return 0
-    if args.command == "checkpoint":
-        observation = json.loads(Path(args.observation).read_text())
-        if observation.get("project") != str(project):
-            raise ControlError("checkpoint", "Observation belongs to another project")
-        fault = api.checkpoint(
-            project,
-            json.loads(Path(args.invocation).read_text()),
-            observation["subject"],
-            ControlError(
-                "control_cycle",
-                "Repeated business step without verified progress",
-                category="engine",
-                details={"monitor": "control_cycle"},
-            ),
-        )
-        emit({"ok": True, "fault": fault})
         return 0
     if args.command == "storage":
         action = args.storage_action
@@ -445,7 +407,7 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
     )
     from .invocation import selected_work
 
-    if args.command not in EXECUTION:
+    if args.command not in EXECUTION and selected is None:
         selected = selected_work(store, args)
     identity = selected["id"] if selected else None
     if args.command == "prototype" or args.command == "prototype-preview":
@@ -804,16 +766,12 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
             and work["status"] == "READY"
         ):
             work = engine.resume(work["id"])
-        emit({"ok": work["status"] != "BLOCKED", "work": work})
+        response = {"ok": work["status"] != "BLOCKED", "work": work}
         if work["status"] == "BLOCKED":
-            failure = work["failure"]
-            raise ControlError(
-                failure["code"],
-                failure["message"],
-                category=failure["category"],
-                details=failure.get("details"),
-            )
-        return 0
+            fault = api.failure_diagnostics(store, work["id"], provider=alias)
+            response.update(diagnostics_path=fault["diagnostics_path"], resume_command=fault["resume_command"])
+        emit(response)
+        return 0 if response["ok"] else 3
     if args.command == "validate":
         from ..validation import validate_project_config_payload
 
@@ -874,10 +832,6 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
             identity = None
         if identity:
             work = store.work(identity)
-            if args.command != "resume" and work["mode"] != mode:
-                raise ControlError(
-                    "selection", "Requested mode differs from retained work item"
-                )
             store.set_meta("active_root", store.workflow(work["workflow"])["root"])
             from ..notifications import notify_flow_started
 
@@ -906,16 +860,9 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
             if not goal:
                 if not sys.stdin.isatty():
                     raise ControlError("goal", "Supply --goal or --spec-file")
-                if observer:
-                    observer.waiting_for_goal = True
-                    observer.publish()
-                try:
-                    from .interaction import read_multiline
+                from .interaction import read_multiline
 
-                    goal = read_multiline("请输入目标或问题：")
-                finally:
-                    if observer:
-                        observer.waiting_for_goal = False
+                goal = read_multiline("请输入目标或问题：")
             if not goal.strip():
                 raise ControlError("goal", "A non-empty goal is required")
             print("目标已接收，正在准备工作区并理解目标……", file=sys.stderr, flush=True)
@@ -946,8 +893,16 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
                 detail=sanitize(result["failure"].get("message", "")),
                 paths=[store.path],
             )
+        fault = None
+        if result["status"] == "BLOCKED":
+            fault = api.failure_diagnostics(
+                store, result["id"], provider=alias, auto_approve=args.auto_approve
+            )
         if args.json:
-            emit({"ok": result["status"] == "COMPLETED", "work": result})
+            response = {"ok": result["status"] == "COMPLETED", "work": result}
+            if fault:
+                response.update(diagnostics_path=fault["diagnostics_path"], resume_command=fault["resume_command"])
+            emit(response)
         else:
             from .display import resume_command
 
@@ -983,33 +938,10 @@ def dispatch(project, args, argv, *, store=None, selected=None, observer=None):
             from .release import ensure_worker
 
             ensure_worker(project)
-        if result["status"] == "BLOCKED":
-            error = ControlError(
-                result["failure"]["code"],
-                result["failure"]["message"],
-                category=result["failure"]["category"],
-                details=result["failure"].get("details"),
-            )
-            fault = api.checkpoint(project, argv, result["id"], error)
-            observation = os.environ.get("AUTO_AGENTS_OBSERVATION_FILE")
-            if observation:
-                Path(observation).write_text(
-                    canonical(
-                        {
-                            "schema": 2,
-                            "project": str(project),
-                            "status": "failed",
-                            "fault": fault,
-                            "subject": result["id"],
-                            "phase": result["phase"],
-                            "step_id": fault["step_id"],
-                            "progress_seq": 0,
-                        }
-                    )
-                )
+        if fault:
             from ..bootstrap import print_failure
 
-            print_failure(str(error), diagnostics=fault["diagnostics_path"])
+            print_failure(fault["message"], diagnostics=fault["diagnostics_path"])
         return 0 if result["status"] in {"COMPLETED", "WAITING", "READY"} else 3
     raise ControlError("command", "Unsupported command")
 

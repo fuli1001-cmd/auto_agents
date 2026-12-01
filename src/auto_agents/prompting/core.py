@@ -98,9 +98,9 @@ class ProviderRuntime:
 READ_ONLY = frozenset({
     "review", "collab", "collab_converse", "fix_converse", "clarify_converse",
     "provider_resolve_converse", "evidence_preflight", "visual_judge", "arbiter",
-    "diagnosis", "self_repair_review", "sync-agent-instructions", "readme_proposal", "acceptance_review",
+    "diagnosis", "proof_review", "sync-agent-instructions", "readme_proposal", "acceptance_review",
 })
-IMPLEMENT = frozenset({"implement", "fix", "self_repair"})
+IMPLEMENT = frozenset({"implement", "fix"})
 DOCUMENT = frozenset({"clarify", "design", "plan", "prototype", "readme",
                       "provider_research", "provider_resolve"})
 

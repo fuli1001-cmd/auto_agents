@@ -384,9 +384,10 @@ def test_retained_wrong_route_recovers_original_goal_without_erasing_receipts(tm
     assert not (root / ".data").exists()
     # Idempotent preparation and ordinary resume cannot return to prototype.
     assert engine.recover_acceptance_route(recovered) == recovered
-    engine.offline = True
+    from unittest.mock import Mock
+    engine.model = Mock(side_effect=ControlError("fixture_boundary", "Observed next model boundary"))
     stopped = engine.resume(parent["id"])
-    assert stopped["phase"] == "acceptance" and stopped["failure"]["category"] == "offline"
+    assert stopped["phase"] == "acceptance" and stopped["failure"]["code"] == "fixture_boundary"
     assert not engine.transport.calls
 
 
@@ -394,9 +395,10 @@ def test_resume_reroutes_the_blocked_child_without_an_external_retry(tmp_path):
     _, store, engine, parent, child, database = retained_development_route(tmp_path)
     before = database.read_bytes()
     calls = store.workflow(parent["workflow"])["calls"]
-    engine.offline = True
+    from unittest.mock import Mock
+    engine.model = Mock(side_effect=ControlError("fixture_boundary", "Observed next model boundary"))
     result = engine.resume(parent["id"])
-    assert result["phase"] == "acceptance" and result["failure"]["category"] == "offline"
+    assert result["phase"] == "acceptance" and result["failure"]["code"] == "fixture_boundary"
     assert store.work(child["id"])["status"] == "CANCELLED"
     assert store.workflow(parent["workflow"])["calls"] == calls
     assert database.read_bytes() == before and not engine.transport.calls

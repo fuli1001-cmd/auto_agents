@@ -29,7 +29,7 @@ def test_copy_checks_again_after_admission_before_writing(tmp_path):
 
 @pytest.mark.parametrize('tracked', [False, True])
 def test_diagnostic_snapshot_excludes_only_generated_next_builds(tmp_path, tracked):
-    from auto_agents.supervision_api import snapshot
+    from auto_agents.control.api import snapshot
     import subprocess
     def git(root, *args):
         return subprocess.check_output(['git', '-c', 'user.name=test', '-c', 'user.email=test@localhost',

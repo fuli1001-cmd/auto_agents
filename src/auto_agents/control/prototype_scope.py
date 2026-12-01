@@ -860,12 +860,6 @@ def browser_effect(engine, work, ctx, files, scope, label, *, baseline=False):
         if retained["state"] != "CONFIRMED":
             engine.store.settle(operation, report)
     else:
-        if engine.offline:
-            raise ControlError(
-                "offline_boundary",
-                "Offline mode cannot launch a new prototype browser check",
-                category="offline",
-            )
         report, operation = engine.effect(
             work, "prototype_browser:" + label, inputs, invoke
         )

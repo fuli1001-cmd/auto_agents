@@ -35,7 +35,6 @@ class Engine:
         verifier=None,
         auto_approve=False,
         print_fn=print,
-        offline=False,
         max_tasks=None,
         fresh=False,
         debug=False,
@@ -52,8 +51,6 @@ class Engine:
         self.workspaces = Workspaces(self.project, store)
         self.print = print_fn
         self.debug = debug
-        self.offline = offline
-        self.visited = []
         self.task_limit = max_tasks
         self.completed_tasks = 0
         parallel = config.execution.parallel_tasks
@@ -275,7 +272,7 @@ class Engine:
         result = []
         while work:
             answers = work["context"].get("operator_answers", [])
-            if answers and not self.offline:
+            if answers:
                 from .interaction import resolved_answers
 
                 resolved_answers(self.project, answers)
@@ -449,22 +446,6 @@ class Engine:
             if x["kind"] == kind and x["consumed"]
         ]
         ordinal = max(ordinal, 1 + max(consumed, default=-1))
-        if self.offline and model:
-            retained = next(
-                (
-                    x
-                    for x in self.store.operations(work["id"])
-                    if x["kind"] == kind and x["ordinal"] == ordinal
-                ),
-                None,
-            )
-            if retained is None:
-                raise ControlError(
-                    "offline_boundary",
-                    "Reached the next external operation",
-                    category="offline",
-                    details={"work_id": work["id"], "phase": kind},
-                )
         pending = next(
             (
                 o
@@ -568,13 +549,6 @@ class Engine:
         return result, operation["id"]
 
     def verify(self, ctx, specs, identity):
-        if self.offline and ctx.verification_workspace == "owned_runtime":
-            raise ControlError(
-                "runtime_unavailable",
-                "Offline verification cannot restart the live acceptance runtime",
-                category="environment",
-                details={"not_run": True},
-            )
         operation = next(
             o for o in self.store.operations(ctx.work_id) if o["id"] == identity
         )
@@ -816,13 +790,6 @@ class Engine:
                         "Retained response workspace changed; reconcile its original candidate",
                     )
                 return validate(phase, parse_reply(result["text"])), operation["id"]
-        if self.offline:
-            raise ControlError(
-                "offline_boundary",
-                "Reached the next external operation",
-                category="offline",
-                details={"work_id": work["id"], "phase": phase},
-            )
         if isinstance(self.transport, Provider):
             from .domain import context_inputs
 
@@ -1105,17 +1072,10 @@ class Engine:
             context = None
             try:
                 context = self.context(work)
-                from .observer import milestones
-
-                self.visited.append(
-                    {
-                        "step_id": work["id"] + ":" + work["phase"],
-                        "work_id": work["id"],
-                        "phase": work["phase"],
-                        "progress_seq": len(milestones(self.store, work["workflow"])),
-                    }
+                self.store.event(
+                    identity, "step_entered",
+                    {"phase": work["phase"], "work_id": identity, "step_id": identity + ":" + work["phase"]},
                 )
-                self.store.event(work["id"], "step_entered", self.visited[-1])
                 from .display import progress
 
                 self.print(progress(work, context.contract, debug=self.debug))
@@ -1209,7 +1169,7 @@ class Engine:
                     progress, allowed = observe(
                         latest["context"].get("repair_progress", {}),
                         error,
-                        limit=self.config.execution.supervision.no_progress_limit,
+                        limit=self.config.execution.recovery.fix_no_progress_limit,
                     )
                     if progress["best"] != latest["context"].get(
                         "repair_progress", {}

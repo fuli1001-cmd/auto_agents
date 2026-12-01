@@ -6,7 +6,6 @@ import sys
 import pytest
 
 from auto_agents.models import CommandResult, GateResult, RunState, TaskSpec
-from auto_agents.maintenance_display import observation as repair_observation
 from auto_agents.reporting import GateObservation, Reporter
 
 
@@ -284,15 +283,6 @@ def test_buffered_call_has_no_extra_status_line(report):
     capture.finish(returncode=0)
 
 
-def test_recovery_uses_an_action_line(report):
-    state = setup_tasks(report)
-    state.status = "blocked"
-    report.observe_run(state)
-    report.repair("diagnosing")
-    assert "[自修复] 定位故障原因" in frame(report)
-    assert "正在修复 auto_agents" not in frame(report)
-
-
 def test_real_gate_failure_has_only_one_concise_result(report):
     from auto_agents.gates import run_gate_plan
     setup_tasks(report)
@@ -333,161 +323,6 @@ def test_nested_subject_finalizes_child_and_resumes_parent_action(report, screen
     assert sum(line.endswith("[验收] 开始") for line in screen.history) == 1
 
 
-def test_recovery_replaces_task_action_instead_of_leaving_it_active(report):
-    setup_tasks(report)
-    report.task("T1", "任务1", "implement", 1)
-    report.repair("diagnosing")
-    assert "[自修复] 定位故障原因" in frame(report) and "编码" not in frame(report)
-
-
-@pytest.mark.parametrize('eligible', [False, True])
-def test_diagnosis_decision_finalizes_live_action_before_cli_summary(report, screen, eligible):
-    report.repair('diagnosing')
-    report.display.output_times[''] = 0
-    report.emit('repair.eligible' if eligible else 'repair.not_eligible')
-    assert frame(report) == ''
-    assert report.snapshot.repair == ''
-    assert screen.history[-2].endswith('[自修复] 定位故障原因')
-    assert '最近输出' not in screen.history[-2]
-    assert ('准备修复' if eligible else '本次未启动修复') in screen.history[-1]
-    assert '正在恢复任务' not in history(report)
-    before = list(screen.history)
-    report.presenter.close()
-    assert screen.history == before
-
-
-def repair_job(phase='implement', **display):
-    return {'id': 'private-job', 'generation': 1, 'state': 'repairing',
-            'display': {'phase': phase, 'sequence': 1, **display}}
-
-
-def test_repair_live_output_ages_without_renewing_on_poll_and_finalizes(report, screen, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr('auto_agents.reporting.time.time', lambda: clock[0])
-    monkeypatch.setattr('auto_agents.reporting.time.monotonic', lambda: clock[0])
-    subscriber = {'state': 'waiting'}
-    job = repair_job(last_output_at=1000)
-    report.repair_update(job, subscriber)
-    clock[0] += 3
-    report.repair_update(job, subscriber)
-    assert '[自修复] 修复中 | 最近输出 3 秒前' in frame(report)
-    clock[0] += 7
-    report.repair_update(job, subscriber)
-    assert '最近输出 10 秒前' in frame(report)
-    assert history(report).count('[自修复] 修复中') == 1
-    report.repair_update(repair_job('validate', sequence=2, review_running=True, checks={'completed': 1, 'total': 4}), subscriber)
-    assert screen.history[-1].endswith('[自修复] 修复中')
-    assert '最近输出' not in screen.history[-1]
-    assert '[自修复] 验证与审查 | [███░░░░░░░░░] 1/4' in frame(report)
-    assert '最近输出' not in frame(report)
-    assert 'private-job' not in history(report)
-
-
-def test_repair_parallel_completion_and_terminal_reason(report, screen):
-    subscriber = {'state': 'waiting'}
-    report.repair_update(repair_job('validate', checks={'completed': 2, 'total': 4}, review_running=True), subscriber)
-    report.repair_update(repair_job('validate', checks={'completed': 2, 'total': 4}, review_finished=True), subscriber)
-    assert '[自修复] 验证 |' in frame(report)
-    assert '验证与审查' in screen.history[-1]
-    report.repair_update(repair_job('validate', checks_finished=True, review_running=True), subscriber)
-    assert '[自修复] 审查' in frame(report) and '/4' not in frame(report)
-    job = {**repair_job(), 'state': 'blocked', 'result': {
-        'error': 'Insufficient disk space at /private/path: password=hidden'}}
-    report.repair_update(job, {'state': 'blocked'})
-    assert frame(report) == ''
-    assert '磁盘空间不足；清理空间后重新运行以继续' in screen.history[-1]
-    assert 'hidden' not in history(report) and '/private' not in history(report)
-
-
-def test_repair_usage_limit_explains_the_blocker():
-    job = {**repair_job(), 'state': 'blocked', 'result': {
-        'error': "{'message': 'You have hit your usage limit', 'codexErrorInfo': 'usageLimitExceeded'}"
-    }}
-    result = repair_observation(job, {'state': 'blocked'})
-    assert result['terminal']
-    assert result['name'] == '模型额度已用尽；额度恢复后重试修复'
-
-
-def test_repair_plain_progress_keeps_one_action_and_detailed_control_stays_in_events(report, monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr('auto_agents.reporting.time.time', lambda: clock[0])
-    monkeypatch.setattr('auto_agents.reporting.time.monotonic', lambda: clock[0])
-    job = repair_job('validate', last_output_at=1000, checks={'completed': 1, 'total': 3})
-    report.repair_update(job, {'state': 'waiting'})
-    report.event('repair.control', {}, audience='user', message='Self-repair private-id: command internals')
-    for _ in range(59):
-        clock[0] += 1
-        report.repair_update(job, {'state': 'waiting'})
-    assert len(history(report).splitlines()) == 1
-    clock[0] += 1
-    report.repair_update(job, {'state': 'waiting'})
-    assert len(history(report).splitlines()) == 1
-    assert '1/3' in frame(report) and '最近输出 60 秒前' in frame(report)
-    clock[0] += 120
-    job['display']['checks'] = {'completed': 2, 'total': 3}
-    report.repair_update(job, {'state': 'waiting'})
-    assert len(history(report).splitlines()) == 1
-    assert len(report.presenter.stream.getvalue().splitlines()) == 1
-    assert '2/3' in frame(report) and '最近输出 180 秒前' in frame(report)
-    assert '\x1b' not in report.presenter.stream.getvalue()
-    assert 'command internals' not in history(report)
-    assert 'command internals' in (report.root / 'events.jsonl').read_text()
-    report.repair_update({**job, 'state': 'ready'}, {'state': 'resuming'})
-    assert '最近输出' not in frame(report) and '1/3' not in frame(report)
-
-
-
-
-
-
-def test_repair_diagnosis_uses_actual_provider_output(report, screen, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr('auto_agents.execution_display.time.monotonic', lambda: clock[0])
-    report.repair('diagnosing')
-    capture = report.capture(kind='provider')
-    capture.start(['provider'], {}, provider='codex', capture_mode='live')
-    capture('stdout', 'actual diagnosis output')
-    clock[0] += 4
-    assert '[自修复] 定位故障原因 | 最近输出 4 秒前' in frame(report)
-    capture.finish(returncode=0)
-    report.repair_update(repair_job('plan'), {'state': 'waiting'})
-    assert screen.history[-1].endswith('[自修复] 定位故障原因')
-    assert '最近输出' not in frame(report)
-
-
-def test_repair_short_actions_between_polls_are_not_lost(report):
-    report.repair_update(repair_job('implement', sequence=10), {'state': 'waiting'})
-    report.repair_update(repair_job('validate', sequence=13, transitions=[
-        {'phase': 'implement', 'sequence': 10}, {'phase': 'audit', 'sequence': 11},
-        {'phase': 'boundary_preflight', 'sequence': 12}, {'phase': 'validate', 'sequence': 13},
-    ]), {'state': 'waiting'})
-    assert [line.split('[自修复] ')[1] for line in history(report).splitlines()] == [
-        '修复中', '检查测试完整性', '检查任务恢复', '验证']
-
-
-
-
-def test_repair_english_and_confirmed_handoff_finalize_without_stale_checks(report, screen):
-    report.language = 'en'
-    report.repair_update(repair_job('plan'), {'state': 'waiting'})
-    assert '[Self-repair] Planning the repair' in frame(report)
-    job = {**repair_job(), 'state': 'completed'}
-    report.repair_update(job, {'state': 'resuming', 'payload': {'recovery_confirmed': {
-        'job': job['id'], 'generation': job['generation']}}})
-    assert frame(report) == ''
-    assert screen.history[-1].endswith('[Self-repair] Original task resumed')
-
-
-@pytest.mark.parametrize('error,expected', [
-    ('repair made no verified progress after its bounded rediagnosis', '连续修正未取得新的验证进展'),
-    ('恢复验证证据不完整；候选已保留，需要更新验证控制器后重新检查原任务。', '原任务恢复证据不完整'),
-])
-def test_repair_blocker_displays_actionable_reason_without_internal_review_text(report, error, expected):
-    report.repair_update({**repair_job(), 'state': 'blocked', 'result': {'error': error}}, {'state': 'blocked'})
-    assert expected in history(report)
-    assert 'bounded rediagnosis' not in history(report)
-
-
 def test_each_new_verification_round_can_report_failure(report):
     setup_tasks(report)
     report.task("T1", "任务1", "verify", 1)
@@ -521,27 +356,3 @@ def test_terminated_worker_does_not_leave_a_live_action(report, tmp_path):
         assert frame(report) == ""
     finally:
         worker.close()
-
-
-
-
-def test_repair_first_poll_marks_history_and_keeps_current_counts(report):
-    report.repair_update(repair_job('validate', sequence=3, attempt=1, review_running=True,
-        checks={'completed': 4, 'total': 169}, transitions=[
-            {'phase': 'implement', 'sequence': 1, 'attempt': 0},
-            {'phase': 'audit', 'sequence': 2, 'attempt': 1},
-            {'phase': 'validate', 'sequence': 3, 'attempt': 1},
-        ]), {'state': 'waiting'})
-    assert '历史记录 · 第1轮 · 修复中' in history(report)
-    assert '第1轮 · 验证与审查 |' in frame(report)
-    assert '4/169' in frame(report)
-    assert '历史记录' not in frame(report)
-
-
-def test_repair_summary_is_bounded_safe_and_supports_legacy_events():
-    from auto_agents.maintenance_display import failure_summary
-    assert failure_summary([{'unit': 'original-boundary'}]) == '原任务恢复检查未通过'
-    assert failure_summary([{'requirement': 'old', 'reason': 'long private text'}]) == '审查发现问题'
-    assert failure_summary([{'requirement': 'x', 'summary_zh': 'password=secret /private/path'}]) == '审查发现问题'
-    assert failure_summary([{'requirement': 'x', 'summary_en': 'Task recovery evidence is incomplete'}], 'en') == 'Task recovery evidence is incomplete'
-    assert failure_summary([{'requirement': 'x', 'summary_zh': '长' * 100}]) == '审查发现问题'

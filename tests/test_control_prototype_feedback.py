@@ -50,8 +50,7 @@ def test_answer_revises_a_blocked_scope_without_a_pending_question_and_resumes_s
     if native:
         source = Path(__file__).resolve().parents[1]
         result = subprocess.run([sys.executable, "-m", "auto_agents", *arguments], cwd=tmp_path,
-            env={**os.environ, "PYTHONPATH": str(source / "src"), "AUTO_AGENTS_NO_SUPERVISOR": "1",
-                 "AUTO_AGENTS_PINNED_RUNTIME": "fixture"}, capture_output=True, text=True, timeout=30)
+            env={**os.environ, "PYTHONPATH": str(source / "src")}, capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
         assert json.loads(result.stdout)["ok"]
     else:

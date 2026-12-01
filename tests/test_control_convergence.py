@@ -517,14 +517,12 @@ def test_retained_native_result_survives_snapshot_relocation(tmp_path, monkeypat
         Store(copy),
         ProjectConfig("fixture"),
         transport=transport,
-        offline=True,
         print_fn=lambda *a: None,
     )
     result = isolated.resume(failed["id"])
-    assert result["failure"]["category"] == "offline" and result["phase"] == "review", (
-        result["failure"]
-    )
-    assert not transport.calls and api.status(root)["identity"] == host
+    assert result["status"] == "COMPLETED", result["failure"]
+    assert [phase for _, phase in transport.calls] == ["review"]
+    assert api.status(root)["identity"] == host
 
 
 @pytest.mark.parametrize("extension", ["mjs", "cjs"])

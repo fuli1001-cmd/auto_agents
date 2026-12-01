@@ -21,14 +21,10 @@ def condition(row, phase):
             'session_id', 'workflow_id', 'handoff_id', 'task_scope') if k in diagnostic}})
 
 
-def resolve_subject(target, root_state, route, workflow):
+def resolve_subject(target, root_state, workflow):
     from .scope import read_json, safe_id
-    from ..execution_binding import route_sources
-    sources = list(route_sources(route))
-    children = {str(s['child_session_id']) for s in sources if s.get('child_session_id')}
-    handoff = next((s.get('failed_handoff_id') or s.get('resume_handoff_id') for s in sources
-                    if s.get('failed_handoff_id') or s.get('resume_handoff_id')),
-                   root_state.get('active_handoff_id', ''))
+    children = set()
+    handoff = root_state.get("active_handoff_id", "")
     operation, visited = handoff, set()
     while handoff:
         if handoff in visited or len(visited) >= 64:
@@ -66,9 +62,6 @@ def resolve_subject(target, root_state, route, workflow):
             if (owner.get('workflow_id') != state.get('workflow_id')
                     or child.get('native_id') != identity or child.get('kind') != state.get('mode')):
                 raise RepairBlocked('scope_identity', '子流程与原交接的归属不一致。')
-            declared = {s['original_handoff_id'] for s in sources if s.get('original_handoff_id')}
-            if declared and declared != {original}:
-                raise RepairBlocked('scope_identity', '声明的原交接与执行记录不一致。')
             operation = original
         elif handoff:
             raise RepairBlocked('scope_identity', '子流程缺少原交接记录。')
@@ -108,8 +101,6 @@ def latest_failure(state):
                 active = None
             continue
         text = str(row.get('result') or row.get('reason') or '')
-        if 'auto_agents engine self-repair required' in text:
-            continue
         phase = ('routing' if action == 'run_route_deferred' else
                  'preflight' if action == 'execution_preflight_blocked' else
                  'verification' if action in VERIFY else
@@ -140,10 +131,6 @@ def observation(state, owner, operation):
         anchor_event = {'index': anchor_index, 'sha256': digest(anchor)}
     else:
         observed = {k: failure_condition(state[k]) for k in ('last_error', 'active_blocker') if state.get(k)}
-        if isinstance(observed.get('active_blocker'), dict):
-            # A later diagnosis describes this failure; it is not a new failure
-            # and must not strand the original repair's scope and retry budget.
-            observed['active_blocker'].pop('self_repair_triage', None)
         if not observed:
             return {}, None
         phase, code, check = 'execution', 'execution_failed', 'execution_failed'

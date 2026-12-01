@@ -36,8 +36,7 @@ def explain(project, *, engine=False, level="affected", tests=(), changed_from=N
     if engine:
         targets = selected_tests(project, tests)
         return {"ok": True, "read_only": True, "scope": "engine", "level": level,
-                "targets": targets, "commands": [shlex.join(["python", "-m", "pytest", "-q", *targets])],
-                "full_proof_required_before_engine_switch": True}
+                "targets": targets, "commands": [shlex.join(["python", "-m", "pytest", "-q", *targets])]}
     from .config import load_project_config
     from .verification_selection import select_verification_steps
     config = load_project_config(project)
@@ -81,7 +80,7 @@ def execute_engine(project, *, tests=(), level="focused", fresh=False, repositor
     if not targets:
         raise ValueError("No engine test targets")
     result = subprocess.run([python or sys.executable,"-m","pytest","-q",*targets],cwd=project,
-        env={**os.environ,"PYTHONPATH":str(project/"src"),"AUTO_AGENTS_NO_SUPERVISOR":"1"},capture_output=True,text=True)
+        env={**os.environ,"PYTHONPATH":str(project/"src")},capture_output=True,text=True)
     return {"ok":result.returncode==0,"scope":"engine","level":level,"targets":targets,
             "verification":{"returncode":result.returncode,"stdout":result.stdout,"stderr":result.stderr}}
 

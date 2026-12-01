@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from auto_agents.artifact_cleanup import clean, _clean_docker
+from auto_agents.artifact_cleanup import clean
 from auto_agents.artifact_store import ArtifactStore, DAY
 from test_artifact_storage import store, artifact, age
 
@@ -15,8 +15,9 @@ from test_artifact_storage import store, artifact, age
 def test_one_command_cleans_all_scopes_without_quarantining_cache(store, tmp_path, capsys):
     from auto_agents.cli import main
     resources = [artifact(store, tmp_path, kind, scope=scope) for kind, scope in
-                 [('scratch', 'project:/one'), ('cache', 'repair:/two'), ('scratch', 'worker:/three')]]
+                 [('scratch', 'project:/one'), ('cache', 'user'), ('scratch', 'worker:/three')]]
     _, protected = artifact(store, tmp_path, 'recovery')
+    _, retired = artifact(store, tmp_path, 'cache', scope='repair:/old')
     unknown = tmp_path / 'user.tmp'; unknown.write_text('not an artifact')
     assert main(['storage', 'clean']) == 0
     result = json.loads(capsys.readouterr().out)
@@ -24,7 +25,7 @@ def test_one_command_cleans_all_scopes_without_quarantining_cache(store, tmp_pat
     assert result['counts']['deleted'] == 3 and result['freed_bytes'] > 0
     assert all(not path.exists() for _, path in resources)
     assert not list(tmp_path.glob('.auto-agents-trash-*'))
-    assert protected.exists() and unknown.read_text() == 'not an artifact'
+    assert retired.exists() and protected.exists() and unknown.read_text() == 'not an artifact'
     assert Path(result['report']).is_file()
 
 
@@ -72,8 +73,6 @@ def test_clean_does_not_stop_at_legacy_thousand_item_limit(store, tmp_path, monk
         seen.append(identity)
         return {'result': 'deleted', 'freed_bytes': 1}
     monkeypatch.setattr(store, 'clean_artifact', delete)
-    monkeypatch.setattr('auto_agents.artifact_cleanup._clean_docker', lambda *a: None)
-    monkeypatch.setattr('auto_agents.artifact_legacy.repair_roots', lambda *a: [])
     monkeypatch.setattr('auto_agents.artifact_cache.maintain_caches', lambda *a: [])
     monkeypatch.setattr(store, 'register', lambda *a, **k: 'report')
     monkeypatch.setattr(store, 'release', lambda *a: None)
@@ -111,17 +110,6 @@ def test_automatic_maintenance_uses_identical_eligibility_and_immediate_deletion
     assert not list(tmp_path.glob('.auto-agents-trash-*'))
 
 
-def test_background_explicit_default_storage_root_still_discovers_legacy_controls(tmp_path, monkeypatch):
-    from auto_agents.artifact_legacy import repair_roots
-    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
-    monkeypatch.setenv('AUTO_AGENTS_STORAGE_ROOT', str(tmp_path / 'auto-agents/storage'))
-    monkeypatch.delenv('AUTO_AGENTS_REPAIR_CONTROL_ROOT', raising=False)
-    root = tmp_path / 'auto-agents/repair-control' / ('f' * 24); root.mkdir(parents=True)
-    (root / 'operator.json').write_text(json.dumps({'root': str(root)}))
-    (root / 'control.sqlite3').touch()
-    assert repair_roots(ArtifactStore()) == [root]
-
-
 def test_clean_reports_are_registered_for_later_cleanup(store, tmp_path):
     result = clean(store=store)
     row = next(r for r in store.rows() if r['path'] == result['report'])
@@ -139,44 +127,6 @@ def test_interruption_keeps_the_partial_report_registered(store, tmp_path, monke
     with pytest.raises(KeyboardInterrupt): clean(store=store)
     reports = [r for r in store.rows() if Path(r['path']).name.startswith('cleanup-')]
     assert len(reports) == 1 and reports[0]['leases'] == []
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_remaining_process_group_or_unreadable_birth_identity_protects_legacy_job(tmp_path, monkeypatch):
-    from auto_agents.artifact_legacy import quiescent
-    import subprocess
-    import sys
-    directory = tmp_path / 'job'; directory.mkdir()
-    record = directory / 'processes.json'
-    # A test runner can inherit a process group outside its PID namespace.
-    # Create a visible group instead of relying on os.getpgrp() being nonzero.
-    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
-    try:
-        record.write_text(json.dumps({'processes': [{'pgid': child.pid}]}))
-        assert not quiescent(directory)
-    finally:
-        child.terminate(); child.wait(timeout=5)
-    record.write_text(json.dumps({'processes': [{'pid': os.getpid(), 'ticks': 'unreadable'}]}))
-    assert not quiescent(directory)
-
-
 
 
 def test_no_wsl_or_provider_call_is_needed_for_clean(store, tmp_path, monkeypatch):

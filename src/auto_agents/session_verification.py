@@ -93,36 +93,12 @@ def preimplementation_exit(state):
 
 
 def preimplementation_failure(state):
-    """Only blocked preflights may be reopened by an engine repair return."""
+    """Identify a blocked preflight in the retained session history."""
     return preimplementation_exit(state) if state.status == 'blocked' else None
 
 
 def fingerprint(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-def engine_verification_refs(command: str, project_root: Path, payload: dict) -> list[str]:
-    """Find retained test references owned by the explicitly repaired engine."""
-    roots = {(project_root / Path(str(source['target_repository'])).expanduser()).resolve()
-             for source in route_sources(payload) if source.get('target_repository')}
-    roots.discard(project_root.resolve())
-    refs = []
-    try:
-        for start, end in command_spans(command):
-            args = executable_tokens(command[start:end])
-            if not args or not (Path(args[0]).name.startswith('python')
-                                or Path(args[0]).name in {'pytest', 'py.test'}):
-                continue
-            for arg in args[1:]:
-                path = Path(arg.split('::', 1)[0])
-                if (path.is_absolute() and path.suffix == '.py'
-                        and any(root in path.resolve().parents for root in roots)
-                        and arg not in refs):
-                    refs.append(arg)
-    except ValueError:
-        # Unknown shell syntax still goes through ordinary execution preflight.
-        return []
-    return refs
 
 
 def bind_session(session, state) -> None:

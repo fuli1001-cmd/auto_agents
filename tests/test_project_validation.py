@@ -19,7 +19,7 @@ from auto_agents.config import DEFAULT_CONFIG, auto_dir, config_path, create_ses
 from auto_agents.git_ops import head_ref, working_tree_clean, worktree_fingerprint
 from auto_agents.gates import GateCommandTimeoutError
 from auto_agents.io_utils import read_json, write_json, write_text
-from auto_agents.models import AgentRequest, AgentResult, AgentUsage, AutonomyConfig, CommandResult, GateResult, ProjectConfig, ProviderConfig, RunState, SessionState, TaskSpec, VerificationStep
+from auto_agents.models import AgentRequest, AgentResult, AgentUsage, CommandResult, GateResult, ProjectConfig, ProviderConfig, RunState, SessionState, TaskSpec, VerificationStep
 from auto_agents.requirements import AMBIGUOUS_REQUIREMENT_CONTRACT_RECOVERY_CATEGORY, NonAmendableRequirementContractRecoveryError
 from auto_agents.run_lock import RUN_LOCK_FD_ENV, RUN_LOCK_KEY_ENV, RUN_LOCK_TOKEN_ENV, ProjectRunLock, RunAlreadyActiveError, runtime_status, stop_project_run
 from auto_agents.process_supervision import RunInterruptedError
@@ -38,7 +38,7 @@ class ProjectRunLockTests(unittest.TestCase):
             self.assertIn('another auto_agents run is already active', str(ctx.exception))
             self.assertIn(str(project_root.resolve()), str(ctx.exception))
 
-    def test_accepts_explicit_inherited_self_repair_lock(self) -> None:
+    def test_accepts_explicit_inherited_project_lock(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project_root = Path(tmp) / 'demo'
             project_root.mkdir()
@@ -76,7 +76,7 @@ class ProjectRunLockTests(unittest.TestCase):
             project_root = Path(tmp) / 'demo'
             project_root.mkdir()
             health_control = project_root / '.auto-agents' / 'state' / 'health-watch-control.json'
-            write_json(health_control, {'schema_version': 1, 'project': str(project_root.resolve()), 'workflow_kind': 'run', 'subject_id': 'run-1', 'run_token': 'old-token', 'owner_pid': 999999, 'owner_start_ticks': 1, 'process_phase': 'self_repair', 'updated_at': '2026-08-31T00:00:00+00:00'})
+            write_json(health_control, {'schema_version': 1, 'project': str(project_root.resolve()), 'workflow_kind': 'run', 'subject_id': 'run-1', 'run_token': 'old-token', 'owner_pid': 999999, 'owner_start_ticks': 1, 'process_phase': 'implement', 'updated_at': '2026-08-31T00:00:00+00:00'})
             lock = ProjectRunLock(project_root, environ={})
             try:
                 lock.acquire()
@@ -130,11 +130,6 @@ class ProjectRunLockTests(unittest.TestCase):
 
 class ProjectValidationTests(unittest.TestCase):
 
-    def test_removed_self_repair_budget_fields_fail_during_config_load(self) -> None:
-        with self.assertRaisesRegex(ValueError, 'max_candidates_per_root was removed'):
-            AutonomyConfig.from_dict({'max_candidates_per_root': 3})
-        with self.assertRaisesRegex(ValueError, 'total_timeout_seconds was removed'):
-            AutonomyConfig.from_dict({'total_timeout_seconds': 3600})
 
     def test_cli_recover_command_is_removed(self) -> None:
         with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
@@ -161,11 +156,7 @@ class ProjectValidationTests(unittest.TestCase):
         payload['gates']['reported_infrastructure_markers'] = [{'id': 'Bad ID', 'contains': ''}, {'id': 'browser_failed', 'contains': 'one'}, {'id': 'browser_failed', 'contains': 'two'}]
         payload['gates']['distributed']['reported_infrastructure_max_workers'] = 0
         payload['execution']['provider_failover'] = {'probe_enabled': 'yes', 'probe_timeout_seconds': 0, 'connection_cooldown_seconds': 60, 'pressure_cooldown_seconds': 300, 'timeout_cooldown_seconds': 1800, 'quota_cooldown_seconds': 3600, 'max_cooldown_seconds': 300}
-        payload['execution']['supervision'] = {'mode': 'invalid'}
-        payload['execution']['self_repair_diagnosis'] = {'mode': 'sometimes', 'investigator_timeout_seconds': 0, 'reviewer_timeout_seconds': 600, 'arbiter_timeout_seconds': 600, 'command_timeout_seconds': 300, 'max_dynamic_commands': 0, 'confidence_threshold': 1.5, 'arbiter_confidence_threshold': 0.9, 'max_repair_cycles': 0, 'network_enabled': 'yes'}
-        payload['execution']['autonomy'] = {'mode': 'unbounded', 'max_candidates_per_root': 0, 'total_timeout_seconds': 1, 'max_consecutive_non_improving_candidates': 0, 'max_frontier_candidates': 0, 'candidate_timeout_seconds': 1, 'candidate_review_timeout_seconds': 1, 'replay_timeout_seconds': 1, 'continue_independent_tasks': 'yes', 'allow_isolated_dirty_checkout': True, 'require_remote_publish': False}
         errors = validate_project_config_payload(payload)
-        self.assertTrue(any(('execution.supervision.mode' in item for item in errors)))
         self.assertTrue(any(('reported_infrastructure_markers[0].id' in item for item in errors)))
         self.assertTrue(any(('reported_infrastructure_markers[0].contains' in item for item in errors)))
         self.assertTrue(any(('reported_infrastructure_markers[2].id must be unique' in item for item in errors)))
@@ -173,13 +164,6 @@ class ProjectValidationTests(unittest.TestCase):
         self.assertTrue(any(('provider_failover.probe_enabled' in item for item in errors)))
         self.assertTrue(any(('provider_failover.probe_timeout_seconds' in item for item in errors)))
         self.assertTrue(any(('max_cooldown_seconds must be' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.mode' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.max_candidates_per_root' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.total_timeout_seconds' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.max_consecutive_non_improving_candidates' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.max_frontier_candidates' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.candidate_timeout_seconds' in item for item in errors)))
-        self.assertTrue(any(('execution.autonomy.continue_independent_tasks' in item for item in errors)))
 
     def test_task_plan_validation_rejects_invalid_recovery_lineage(self) -> None:
         task = {'task_id': 'task-271b', 'title': 'Split child', 'description': 'Implement the split slice.', 'acceptance': ['Observable proof passes.'], 'status': 'pending', 'commit_message': '', 'task_origin': 'generated-by-id-guess', 'recovery_epoch': -1, 'recovery_round': True, 'verify_retry_epoch': -1}
@@ -267,14 +251,12 @@ class ProjectValidationTests(unittest.TestCase):
         payload = copy.deepcopy(DEFAULT_CONFIG)
         del payload['efforts']['provider_research']
         del payload['efforts']['sync-agent-instructions']
-        del payload['efforts']['self_repair']
-        del payload['efforts']['self_repair_review']
+        del payload['efforts']['proof_review']
         self.assertEqual(validate_project_config_payload(payload), [])
         config = ProjectConfig.from_dict(payload)
         self.assertEqual(config.efforts['provider_research'], 'deep')
         self.assertEqual(config.efforts['sync-agent-instructions'], 'deep')
-        self.assertEqual(config.efforts['self_repair'], 'deep')
-        self.assertEqual(config.efforts['self_repair_review'], 'max')
+        self.assertEqual(config.efforts['proof_review'], 'max')
 
     def test_project_config_rejects_legacy_agent_instructions_node(self) -> None:
         payload = copy.deepcopy(DEFAULT_CONFIG)
@@ -297,11 +279,6 @@ class ProjectValidationTests(unittest.TestCase):
             errors = validate_required_document(path, 'architecture.md')
             self.assertTrue(any(('## System Boundary' in item for item in errors)))
 
-    def test_autonomy_cli_override_is_available_to_all_stateful_commands(self) -> None:
-        parser = build_parser()
-        for command in ('run', 'fix', 'collab', 'provider-resolve', 'answer'):
-            args = parser.parse_args([command, '--project', '/tmp/demo', '--autonomy', 'guarded'])
-            self.assertEqual(args.autonomy, 'guarded')
 
     def test_cli_init_defaults_name_from_project_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -356,7 +333,7 @@ class ProjectValidationTests(unittest.TestCase):
             output_path = project_root / 'diagnosis.json'
             write_text(output_path, '{}\n')
             adapter = CodexAdapter(ProviderConfig(timeout_seconds=1800))
-            request = AgentRequest(stage='self_repair_investigator', effort='max', prompt='inspect only', cwd=project_root, output_path=output_path, sandbox_mode='read-only')
+            request = AgentRequest(stage='review', effort='max', prompt='inspect only', cwd=project_root, output_path=output_path, sandbox_mode='read-only')
             with patch('auto_agents.adapters.codex.run_subprocess_with_optional_streaming') as run_mock:
                 run_mock.return_value = ('', '', 0, False, False)
                 adapter.run(request)

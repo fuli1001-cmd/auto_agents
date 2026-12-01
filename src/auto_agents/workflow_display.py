@@ -19,7 +19,7 @@ USER_SUMMARY_INSTRUCTION = (
 
 
 def stage(name, language='zh'):
-    labels = {'repair': ('自修复', 'Self-repair'), 'fix': ('修复', 'Fix'),
+    labels = {'fix': ('修复', 'Fix'),
               'collab': ('分析', 'Analysis'), 'acceptance': ('验收', 'Acceptance'),
               'conversing': ('目标确认', 'Goal'), 'run': ('实现', 'Implementation'),
               'resume': ('恢复', 'Resume'), 'provider_resolve': ('服务恢复', 'Service recovery')}
@@ -48,8 +48,8 @@ def _known_problem(text, language):
          '无法读取所需的旧任务记录，项目修复无法开始。',
          'The required earlier task records cannot be read, so the project fix cannot start.'),
         (r'no explicit acceptance obligations|缺少[^。\n]*(?:验收要求|完成标准)',
-         '自动修复缺少明确的完成标准，暂时无法继续。',
-         'Automatic repair has no clear completion criteria and cannot continue yet.'),
+         '任务缺少明确的完成标准，暂时无法继续。',
+         'The task has no clear completion criteria and cannot continue yet.'),
         (r'SCHEMA_DATABASE_MISSING|database does not exist',
          '所需数据尚未准备好，服务无法启动。',
          'Required data is not ready, so the service cannot start.'),
@@ -86,7 +86,7 @@ def summary(value, language='zh', limit=100):
     if language == 'zh':
         for technical, readable in (
             ('retained task plan ownership is unavailable', '无法确认修复所需的任务记录'),
-            ('engine request has no explicit acceptance obligations', '自动修复缺少明确的完成标准'),
+            ('no explicit acceptance obligations', '任务缺少明确的完成标准'),
             ('SCHEMA_DATABASE_MISSING', '所需数据尚未准备好'),
             ('FastAPI', '后端服务'),
             ('无任务归属', '不接管其他任务'), ('历史提交', '原有版本'),
@@ -126,25 +126,6 @@ def problem(payload, language='zh'):
         return ('任务暂时无法继续，具体原因还需要检查。' if language == 'zh' else
                 'The task cannot continue yet; its cause still needs investigation.')
     return ''
-
-
-def repair_problem(payload, language='zh'):
-    route = (payload.get('invocation') or {}).get('engine_route') or {}
-    value = problem({'issue_seed': route, 'error': payload.get('error', '')}, language) if route else ''
-    if value:
-        return value
-    final = (payload.get('diagnosis') or {}).get('final') or {}
-    value = problem(final, language)
-    return value or problem(payload, language)
-
-
-def repair_topic(payload, job_id=''):
-    import hashlib
-    import json
-    route = (payload.get('invocation') or {}).get('engine_route')
-    if route:
-        return 'route:' + hashlib.sha256(json.dumps(route, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    return 'job:' + str(job_id) if job_id else ''
 
 
 def session_view(root, state, read_json, language='zh'):

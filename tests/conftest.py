@@ -6,9 +6,7 @@ from pathlib import Path
 
 
 @pytest.fixture(autouse=True)
-def isolate_optional_supervision(monkeypatch):
-    """Tests use explicit private watcher instances instead of operator state."""
-    monkeypatch.setenv("AUTO_AGENTS_NO_SUPERVISOR", "1")
+def isolate_notifications(monkeypatch):
     monkeypatch.setenv("WECHAT_WEBHOOK_URL", "")
 
 

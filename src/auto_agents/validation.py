@@ -20,6 +20,7 @@ from .persistence import (
     persistence_storage_transition,
 )
 from .models import (
+    retired_config_fields,
     APPROVAL_ORDER,
     DEFAULT_EFFORTS,
     DOCUMENT_LANGUAGE_OPTIONS,
@@ -58,8 +59,7 @@ DEFAULTED_EFFORT_STAGES = {
     "arbiter",
     "incident_judge",
     "visual_judge",
-    "self_repair",
-    "self_repair_review",
+    "proof_review",
     "evidence_preflight",
 }
 MAX_ACCEPTANCE_WITHOUT_SCOPE_RATIONALE = 5
@@ -1789,6 +1789,7 @@ def validate_project_config_payload(payload: object) -> List[str]:
     if not isinstance(payload, dict):
         return ["project config root must be a JSON object"]
 
+    errors.extend(f"Unsupported configuration field: {name}" for name in retired_config_fields(payload))
     required = {"project_name", "providers", "active_provider", "efforts", "gates", "git", "approvals", "retries"}
     missing = sorted(required - set(payload.keys()))
     if missing:
@@ -2339,74 +2340,6 @@ def validate_project_config_payload(payload: object) -> List[str]:
                         errors.append(f"execution.project_runtime.{key} must be a boolean")
                 if project_runtime.get("root", ".auto-agents/runtime") != ".auto-agents/runtime":
                     errors.append("execution.project_runtime.root must be .auto-agents/runtime")
-            supervision = execution.get("supervision", {})
-            if not isinstance(supervision, dict):
-                errors.append("execution.supervision must be an object")
-            else:
-                from .models import SupervisionConfig
-                try:
-                    SupervisionConfig.from_dict(supervision)
-                except (ValueError, TypeError) as error:
-                    errors.append("execution.supervision: " + str(error))
-            autonomy = execution.get("autonomy", {})
-            if not isinstance(autonomy, dict):
-                errors.append("execution.autonomy must be an object")
-            else:
-                removed_autonomy_keys = {
-                    "max_candidates_per_root": (
-                        "max_consecutive_non_improving_candidates"
-                    ),
-                    "total_timeout_seconds": None,
-                }
-                for removed_key, replacement in removed_autonomy_keys.items():
-                    if removed_key not in autonomy:
-                        continue
-                    detail = (
-                        f"; use execution.autonomy.{replacement}"
-                        if replacement
-                        else "; root-level self-repair timeouts were removed"
-                    )
-                    errors.append(
-                        f"execution.autonomy.{removed_key} was removed{detail}"
-                    )
-                if autonomy.get("mode", "max") not in {"off", "guarded", "max"}:
-                    errors.append(
-                        "execution.autonomy.mode must be one of: off, guarded, max"
-                    )
-                for key, default in {
-                    "max_consecutive_non_improving_candidates": 3,
-                    "max_frontier_candidates": 8,
-                    "candidate_timeout_seconds": 3600,
-                    "candidate_review_timeout_seconds": 600,
-                    "replay_timeout_seconds": 1200,
-                }.items():
-                    value = autonomy.get(key, default)
-                    minimum = (
-                        1
-                        if key
-                        in {
-                            "max_consecutive_non_improving_candidates",
-                            "max_frontier_candidates",
-                        }
-                        else 60
-                    )
-                    if (
-                        not isinstance(value, int)
-                        or isinstance(value, bool)
-                        or value < minimum
-                    ):
-                        errors.append(
-                            f"execution.autonomy.{key} must be an integer >= {minimum}"
-                        )
-                for key, default in {
-                    "continue_independent_tasks": True,
-                    "allow_isolated_dirty_checkout": True,
-                    "require_remote_publish": False,
-                }.items():
-                    if not isinstance(autonomy.get(key, default), bool):
-                        errors.append(
-                            f"execution.autonomy.{key} must be a boolean"
-                        )
             smart_timeout = execution.get("smart_timeout", {})
             if not isinstance(smart_timeout, dict):
                 errors.append("execution.smart_timeout must be an object")
@@ -2520,6 +2453,7 @@ def validate_project_config_payload(payload: object) -> List[str]:
                 if not isinstance(enabled, bool):
                     errors.append("execution.recovery.enabled must be a boolean")
                 for key in (
+                    "fix_no_progress_limit",
                     "max_rounds",
                     "max_repair_tasks_per_round",
                     "max_refs_per_repair_task",

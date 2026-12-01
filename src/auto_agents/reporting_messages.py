@@ -58,24 +58,7 @@ ZH_MESSAGES = {
     "Describe the bug you want to address:": "请描述需要修复的问题：",
     "Describe the goal you want to address:": "请描述希望完成的目标：",
     "Run hit a provider_research blocker. Starting automatic provider recovery...": "外部服务准备暂时受阻，正在启动自动恢复…",
-    "Run hit an auto_agents-owned failure. Starting automatic auto_agents self-repair...": "已确认 auto_agents 运行异常，正在启动自动修复…",
 }
-REPAIR_PHASES = {
-    "diagnosing": ("定位故障原因", "diagnosing the failure"),
-    "starting": ("准备自动修复", "preparing automatic repair"),
-    "generating_candidate": ("处理修复代码", "working on repair code"),
-    "validating_boundary_replay": ("检查原任务恢复结果", "checking original task recovery"),
-    "validating_diagnosis_differential": ("验证故障修复效果", "verifying the defect fix"),
-    "reviewing_candidate": ("审查修复方案", "reviewing the repair"),
-    "validating_focused_tests": ("执行针对性验证", "running focused checks"),
-    "validating_integration": ("验证集成结果", "checking integration"),
-    "reviewing_integration": ("审查集成结果", "reviewing integration"),
-    "validating_full_suite": ("执行完整验证", "running full validation"),
-    "sealing_proof": ("保存验证结果", "saving validation results"),
-    "correcting_deterministic_violations": ("修正已发现的问题", "correcting identified issues"),
-}
-
-
 def user_text(message: str, language: str) -> str:
     if language != "zh":
         return message

@@ -90,11 +90,8 @@ def test_empty_or_already_answered_questions_do_not_create_an_unanswerable_wait(
 
 def test_native_answer_roundtrip_reaches_same_root_and_preserves_call_limit(tmp_path,monkeypatch):
     import os,subprocess,sys
-    from test_watch_invocation import native_fixture, ENGINE
+    from native_fixture import native_fixture, ENGINE
     from auto_agents.control.workspace import git
-    from auto_agents_watch.runner import Runner
-    from auto_agents_watch.store import Store as WatchStore
-
     root=native_fixture(tmp_path)
     (root/'fixture_provider.py').write_text('''import json,os,sys
 prompt=sys.stdin.read()
@@ -109,24 +106,22 @@ print(json.dumps(result))
     git(root,'add','fixture_provider.py')
     git(root,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','answer fixture')
     monkeypatch.delenv('AUTO_AGENTS_ACCEPTANCE_BUDGET',raising=False)
-    watch=WatchStore(tmp_path/'watch')
-    job=Runner(watch).start([sys.executable,'-m','auto_agents','fix','--project',str(root),
-        '--provider','fixture','--goal','Confirm the fixture decision','--max-provider-calls','4'],ENGINE)
-    assert job['waiting_for']=='user' and job['model_calls']==0
+    command=[sys.executable,'-m','auto_agents','fix','--project',str(root),'--provider','fixture']
+    environment={**os.environ,'PYTHONPATH':str(ENGINE/'src')}
+    subprocess.run([*command,'--goal','Confirm the fixture decision','--max-provider-calls','4'],
+                   check=True,env=environment,cwd=ENGINE,timeout=30)
     business=Store(root)
-    before=business.work(job['root_id'])
+    before, = business.works()
+    assert before['status']=='WAITING'
     request=before['context']['input_requests'][0]
-    environment={**os.environ,'PYTHONPATH':str(ENGINE/'src'),'AUTO_AGENTS_NO_SUPERVISOR':'1'}
     answer=subprocess.run([sys.executable,'-m','auto_agents','answer','--project',str(root),
         '--session',before['id'],'--request-id',request['request_id'],
         '--value','Use the approved prototype','--no-resume'],env=environment,cwd=ENGINE,
         capture_output=True,text=True,timeout=30)
     assert answer.returncode==0,answer.stdout+answer.stderr
     assert business.work(before['id'])['calls']==before['calls']==1
-    result=Runner(watch).start([sys.executable,'-m','auto_agents','fix','--project',str(root),
-        '--provider','fixture','--session',before['id']],ENGINE)
-    assert result['id']==job['id'] and result['state']=='DONE',result.get('reason')
-    assert not result.get('waiting_for') and result['model_calls']==0
+    subprocess.run([*command,'--session',before['id']],check=True,env=environment,cwd=ENGINE,timeout=30)
+    assert business.work(before['id'])['status']=='COMPLETED'
     assert business.work(before['id'])['calls']==3
     assert business.work(before['id'])['max_calls']==before['max_calls']
     assert business.workflow(before['workflow'])['max_calls']==4

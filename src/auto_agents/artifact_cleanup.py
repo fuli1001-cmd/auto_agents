@@ -7,7 +7,6 @@ from collections import Counter
 from contextlib import contextmanager
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -51,14 +50,12 @@ def clean(*, store=None, scope=None, seconds=None, progress=None):
 
 def _clean(store, scope, started, deadline, progress):
     from .artifact_cache import maintain_caches
-    from .artifact_legacy import repair_roots, clean_legacy
     from .proof_support.store import atomic_json
     results, reasons = Counter(), Counter()
     total, retained, measured = 0, 0, True
     name = 'cleanup-' + uuid4().hex + '.jsonl'
     report = store.root / name
     complete = True
-    phase_seconds = (deadline - started) / 4 if math.isfinite(deadline) else float('inf')
     with managed_report(store, report, scope) as (journal, report_id):
         def record(item):
             nonlocal total, retained, measured
@@ -77,10 +74,8 @@ def _clean(store, scope, started, deadline, progress):
         # this command to complete. Automatic rounds rotate by last scan time.
         rows = [r for r in store.rows(scope, oldest=True) if r['id'] != report_id]
         totals, policy = store.totals(), store.policy()
-        roots = repair_roots(store, scope)
-        registry_deadline = min(deadline, time.monotonic() + phase_seconds)
         for row in rows:
-            if time.monotonic() >= registry_deadline:
+            if time.monotonic() >= deadline:
                 complete = False; break
             budget = policy['budgets'].get(row['scope'].split(':', 1)[0], policy['budgets']['user'])
             pressure = backing_pressure or totals.get(row['scope'], 0) > budget
@@ -89,33 +84,19 @@ def _clean(store, scope, started, deadline, progress):
                 pressure = pressure or usage.free < usage.total * .1
             except OSError: pass
             try:
-                item = store.clean_artifact(row['id'], deadline=registry_deadline, pressure=pressure)
+                item = store.clean_artifact(row['id'], deadline=deadline, pressure=pressure)
                 totals[row['scope']] = max(0, totals.get(row['scope'], 0) - item.get('freed_bytes', 0))
                 record(item)
             except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
                 record({'path': row['path'], 'result': 'error', 'reason': str(error), 'freed_bytes': 0})
-        complete = clean_legacy(store, roots, min(deadline, time.monotonic() + phase_seconds), record, scope) and complete
-        from .artifact_compaction import compact_repair_copies
-        if roots and time.monotonic() < deadline:
-            complete = compact_repair_copies(store, roots, min(deadline, time.monotonic() + phase_seconds), record) and complete
-        if time.monotonic() < deadline:
-            try: _clean_docker(store, roots, scope, deadline, record)
-            except (OSError, ValueError, RuntimeError) as error:
-                record({'result': 'error', 'reason': 'docker_cleanup: ' + str(error), 'freed_bytes': 0})
-        else: complete = False
     result = {'ok': not (results['error'] or results['deferred']),
               'complete': complete and not (results['error'] or results['deferred']),
               'counts': dict(results), 'freed_bytes': total, 'freed_bytes_are_estimated': True,
               'retained_bytes': retained, 'sizes_complete': measured,
               'retained_reasons': dict(reasons), 'report': str(report),
-              'inventory': 'registered resources and verified legacy copies; unknown paths retained',
+              'inventory': 'registered project, worker and user resources',
               'seconds': time.monotonic() - started}
     atomic_json(store.root / 'cleanup-last.json', result)
     with store.connect(True) as db:
         db.execute("INSERT OR REPLACE INTO maintenance VALUES('last_result',?)", (json.dumps(result),))
     return result
-
-
-def _clean_docker(store, roots, scope, deadline, record):
-    for root in roots:
-        record({"path":str(root),"result":"retained","reason":"legacy_archive","freed_bytes":0})

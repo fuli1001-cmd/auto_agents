@@ -114,22 +114,6 @@ def test_prototype_pause_prints_a_runnable_preview_command_without_a_port(fronte
     assert engine.store.workflow(work["workflow"])["calls"] == calls
 
 
-def test_supervisor_status_preserves_preview_instructions(frontend, tmp_path, capsys):
-    from auto_agents_watch.cli import readable_result
-    from auto_agents_watch.store import Store as WatchStore
-
-    _, engine, work = frontend
-    readable_result({
-        "state": "STOPPED", "waiting_for": "approval",
-        "observation": {"pending_decisions": pending_decisions(engine.store, work)},
-    }, WatchStore(tmp_path / "watch"))
-    output = capsys.readouterr().out
-    assert "查看原型：auto-agents prototype preview" in output
-    assert "端口自动选择" in output and "--session " + work["id"] in output
-    assert "拒绝原型：auto-agents reject" in output and "--reason " in output
-    assert "拒绝后执行恢复命令重新设计" in output
-
-
 def test_preview_serves_baseline_and_candidates_side_by_side_without_mutation(frontend):
     _, engine, work = frontend
     work = prototypes.generate(engine, work, "Another layout", name="Alternative")

@@ -9,7 +9,6 @@ AUTHORIZATION_POLICY_SCHEMA_VERSION = 1
 
 AUTO_APPROVE_ACTIONS = (
     "target_code_change",
-    "engine_self_repair",
     "isolated_checkout",
     "safe_state_upgrade",
     "test_execution",
@@ -105,7 +104,7 @@ class WorkflowAuthorizationPolicy:
             return "WAIT_USER"
         if normalized in INTERNAL_ROUTING_ACTIONS:
             return "AUTO_EXECUTE"
-        if normalized in self.auto_actions:
+        if normalized in AUTO_APPROVE_ACTIONS and normalized in self.auto_actions:
             return "AUTO_EXECUTE"
         if normalized in AUTO_APPROVE_ACTIONS:
             return "WAIT_USER"

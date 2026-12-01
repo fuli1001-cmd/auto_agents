@@ -12,8 +12,7 @@ FEATURES = (
     "prototype_scope_v1",
 )
 
-# These corrections have their own finite allowance. Their admitted retry must
-# not also spend a watchdog repetition before the corrected result is known.
+# These corrections have their own finite allowance.
 BOUNDED_RETRIES = {"prototype_repairs": 2, "protocol_retries": 2}
 
 

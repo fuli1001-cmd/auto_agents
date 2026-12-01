@@ -97,7 +97,7 @@ def test_snapshot_preserves_uncommitted_bytes_and_original_head(tmp_path):
 
 
 def test_checkpoint_binds_actual_child_and_never_restarts_a_fresh_goal(tmp_path):
-    from auto_agents.control.api import checkpoint
+    from auto_agents.control.api import failure_diagnostics
     from auto_agents.control.types import ControlError
 
     root = project(tmp_path)
@@ -118,12 +118,11 @@ def test_checkpoint_binds_actual_child_and_never_restarts_a_fresh_goal(tmp_path)
         print_fn=lambda *a: None,
     )
     work = engine.start("collab", "Set value")
-    fault = checkpoint(
-        root,
-        ["collab", "--project", str(root), "--goal", "Set value"],
+    fault = failure_diagnostics(
+        store,
         work["id"],
         ControlError("bug", "engine error", category="engine"),
     )
-    token = json.loads(Path(fault["resume_token"]).read_text())
-    assert token["work_id"] == work["failure"]["child_id"]
-    assert token["argv"] == ["collab", "--project", str(root), "--session", work["id"]]
+    assert fault["work_id"] == work["failure"]["child_id"]
+    assert fault["root_id"] == work["id"]
+    assert fault["resume_command"].endswith("--session " + work["id"])

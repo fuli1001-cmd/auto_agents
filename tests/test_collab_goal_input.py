@@ -14,7 +14,7 @@ from auto_agents.control.workspace import git
 from auto_agents.config import save_project_config
 from auto_agents.models import ProjectConfig
 from test_control_engine import project, Worker
-from test_watch_invocation import native_fixture, ENGINE
+from native_fixture import native_fixture, ENGINE
 
 
 @pytest.mark.parametrize('option',['--goal','--spec-file'])
@@ -64,19 +64,12 @@ def test_explicit_missing_or_empty_goal_file_does_not_fall_back(tmp_path,monkeyp
     assert Store(root).works()==[]
 
 
-def test_real_terminal_goal_passes_through_bootstrap_and_watcher(tmp_path):
+def test_real_terminal_goal_passes_through_bootstrap(tmp_path):
     root=native_fixture(tmp_path)
     (root/'spec.md').write_text('Unrelated project reference, not the requested collab goal')
     git(root,'add','spec.md')
     git(root,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','project reference')
-    binary=tmp_path/'bin';binary.mkdir()
-    watcher=binary/'auto-agents-watch'
-    watcher.write_text(f'#!{sys.executable}\nimport sys\nsys.path.insert(0,{str(ENGINE / "supervisor/src")!r})\n'
-        'from auto_agents_watch.cli import main\nraise SystemExit(main())\n')
-    watcher.chmod(0o700)
-    environment={**os.environ,'PYTHONPATH':str(ENGINE/'src'),'PATH':str(binary)+os.pathsep+os.environ['PATH'],
-        'AUTO_AGENTS_WATCH_ROOT':str(tmp_path/'watch')}
-    environment.pop('AUTO_AGENTS_NO_SUPERVISOR',None)
+    environment={**os.environ,'PYTHONPATH':str(ENGINE/'src')}
     environment.pop('AUTO_AGENTS_ACCEPTANCE_BUDGET',None)
     master,slave=pty.openpty()
     child=None
@@ -88,7 +81,7 @@ def test_real_terminal_goal_passes_through_bootstrap_and_watcher(tmp_path):
         os.write(master,'用户输入的本次协作目标\n\n保留第二段内容\n'.encode()+b'\x04')
         output,error=child.communicate(timeout=30)
         assert child.returncode==0,output+error
-        assert '请输入目标或问题' in error and 'Ctrl+D' in error and '监督任务已暂停' in output
+        assert '请输入目标或问题' in error and 'Ctrl+D' in error and '任务已暂停' in output
         store=Store(root)
         works=store.works()
         assert len(works)==1 and store.contract(works[0]['contract']).goal=='用户输入的本次协作目标\n\n保留第二段内容'

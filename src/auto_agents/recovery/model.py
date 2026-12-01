@@ -8,7 +8,7 @@ from typing import Any, Mapping, Tuple
 
 SCHEMA = 1
 PROTOCOL = 2
-KINDS = frozenset({'collab', 'fix', 'run', 'provider_resolve', 'engine_repair', 'upgrade'})
+KINDS = frozenset({'collab', 'fix', 'run', 'provider_resolve', 'upgrade'})
 PHASES = frozenset({'prepare', 'clarify', 'requirements', 'architecture', 'plan', 'research',
     'route', 'implement', 'verify', 'review', 'deliver', 'acceptance', 'environment',
     'protocol', 'adopt', 'publish', 'reconcile', 'diagnose'})
@@ -135,7 +135,7 @@ class Outcome:
         require(isinstance(self.kind, OutcomeKind) and self.schema == SCHEMA, 'outcome', 'Unknown outcome type')
         require(self.kind != OutcomeKind.SUCCESS or bool(self.evidence), 'evidence', 'Success requires a phase proof')
         require(self.kind != OutcomeKind.ENGINE_DEFECT or bool(self.details.get('counterexample')),
-                'engine_defect', 'An engine repair needs a concrete counterexample')
+                'engine_defect', 'An engine defect requires evidence')
 
     def to_dict(self): return {**asdict(self), 'kind': self.kind.value}
 

@@ -1,2 +1,2 @@
-"""Business call journaling; no engine repair dispatch."""
+"""Business call journaling."""
 from ..business_calls import *

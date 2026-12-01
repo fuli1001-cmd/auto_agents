@@ -45,7 +45,7 @@ AUTO_GITIGNORE_ENTRIES = (
     "state/business.sqlite3*",
     "state/run.lock*",
     "state/run.processes*",
-    "state/resume-checkpoints/",
+    "state/diagnostics/",
     "state/legacy-archive/",
     "operator/",
     "runtime/",
@@ -372,7 +372,6 @@ DEFAULT_CONFIG = {
                 "readme": 900,
             },
         },
-        "supervision": {"mode":"auto","no_progress_limit":2,"loop_repeat_limit":3,"heartbeat_timeout_seconds":120},
         "session_limits": {
             "hard_ceiling": {
                 "fix": 15,
@@ -389,18 +388,8 @@ DEFAULT_CONFIG = {
             "quota_cooldown_seconds": 3600,
             "max_cooldown_seconds": 14400,
         },
-        "autonomy": {
-            "mode": "max",
-            "max_consecutive_non_improving_candidates": 3,
-            "max_frontier_candidates": 8,
-            "candidate_timeout_seconds": 3600,
-            "candidate_review_timeout_seconds": 600,
-            "replay_timeout_seconds": 1200,
-            "continue_independent_tasks": True,
-            "allow_isolated_dirty_checkout": True,
-            "require_remote_publish": False,
-        },
         "recovery": {
+            "fix_no_progress_limit": 2,
             "enabled": True,
             "max_rounds": 2,
             "max_repair_tasks_per_round": 6,

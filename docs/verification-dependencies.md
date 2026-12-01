@@ -1,6 +1,6 @@
 # Verification software prerequisites
 
-Self-repair distinguishes unavailable verification software from a failing
+Verification distinguishes unavailable verification software from a failing
 candidate. The classifier identifies software by error structure and trusted
 pytest exception evidence, not a list of familiar tool names. It covers missing
 or unlaunchable executables, missing Python imports, missing Node packages and
@@ -93,15 +93,3 @@ or a dependency still unavailable after preparation returns
 `verification_environment_blocked`, with the dependency kind/name and available
 setup diagnostics. These outcomes never consume code-search patience or trigger
 a redesign. Unknown software receives this explicit blocker too.
-
-For provider-requested engine checks, the supervisor forwards a blocker only to
-its current job generation, process identity and workspace inode. The owner stops
-the active provider call and saves its unfinished patch; it does not try another
-model/provider for the same missing software. Obsolete results cannot stop a new
-generation or another workspace.
-
-After supplying the software or correcting its operator declaration, use
-`auto-agents repair resume --job JOB`. That explicit resume starts a new repair
-generation and permits another preparation attempt. A stopped generation's
-blocker remains evidence, not a signal to interrupt the new owner. Engine review,
-full verification and original-workflow recovery checks are still required.

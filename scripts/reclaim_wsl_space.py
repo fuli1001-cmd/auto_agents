@@ -84,7 +84,6 @@ def reclaim(projects, *, engine, preflight=False):
     if busy:
         raise RuntimeError('Close running agents and WSL terminals before reclaiming: '+json.dumps(busy))
     sys.path.insert(0, str(engine/'src'))
-    sys.path.insert(0, str(engine/'supervisor/src'))
     from auto_agents.run_lock import ProjectRunLock
     from contextlib import ExitStack
     with ExitStack() as locks:
@@ -107,24 +106,6 @@ def reclaim(projects, *, engine, preflight=False):
                 if not receipt['ok']:
                     raise RuntimeError('Project cleanup failed: '+json.dumps(receipt['errors']))
                 result['projects'].append({'project': str(project), **receipt})
-        from auto_agents_watch.store import Store as WatchStore
-        from auto_agents_watch.cleanup import completed_job, tool_images
-        root = Path(os.environ.get('AUTO_AGENTS_WATCH_ROOT', str(Path.home()/'.local/state/auto-agents-watch')))
-        result['watcher'] = []
-        if (root/'maintenance.sqlite3').is_file():
-            store = WatchStore(root)
-            for job in store.list():
-                if job['state'] != 'DONE':
-                    continue
-                # Maintenance may belong to a project outside the configured list.
-                if Path(job['project']) not in projects:
-                    with ProjectRunLock(Path(job['project'])):
-                        receipt = completed_job(store, job)
-                else:
-                    receipt = completed_job(store, job)
-                store.save(job, cleanup=receipt)
-                result['watcher'].append({'id': job['id'], **receipt})
-            result['tool_images'] = tool_images(store)
         result['pytest'] = clean_test_temporaries(
             Path('/tmp')/('pytest-of-'+__import__('getpass').getuser()),
             older_than=86400, referenced=open_paths())

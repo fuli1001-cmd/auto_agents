@@ -29,12 +29,6 @@ def task(identifier='T1', status='pending', title='权限检查'):
 def events(reporter):
     return [json.loads(line) for line in (reporter.root / 'events.jsonl').read_text().splitlines()]
 
-@pytest.mark.parametrize('kind', ['diagnosis.unavailable', 'diagnosis.review_incomplete'])
-def test_incomplete_diagnosis_is_not_reported_as_completed_investigation(report, kind):
-    reporter, stream = report
-    reporter.event(kind, {}, audience='user', message='Investigation failed')
-    assert '诊断未完成' in stream.getvalue()
-    assert '检查已结束' not in stream.getvalue()
 
 def test_progress_replans_rewinds_and_does_not_count_attempts(report):
     reporter, stream = report
@@ -415,20 +409,6 @@ def test_legacy_prototype_skip_is_not_displayed_as_remaining_work(report):
     reporter.observe_run(state)
     assert reporter.snapshot.stages['prototype'] == 'skipped'
 
-def test_repair_validation_capture_does_not_pollute_original_incident_evidence(report):
-    from auto_agents.gates import run_commands
-    reporter, stream = report
-
-    def progress(*args):
-        pass
-    progress.reporter = reporter
-    progress.context = 'self_repair'
-    progress.stage = 'self_repair_validation'
-    result = run_commands([f'''{sys.executable} -c "print('repair verification output')"'''], reporter.project_root, progress=progress)
-    assert result.ok
-    outputs = list((reporter.root / 'diagnostic-output').glob('*/stdout.txt'))
-    assert any(('repair verification output' in path.read_text() for path in outputs))
-    assert diagnostic_attachments(reporter.project_root, 'example') == []
 
 def test_repair_handoff_parent_does_not_overwrite_resumed_diagnostic_index(report):
     parent, stream = report
@@ -486,15 +466,6 @@ def test_output_callback_waiting_for_lock_cannot_write_after_finish(report):
     assert not thread.is_alive()
     assert not capture.root.exists()
 
-def test_repair_log_location_does_not_replace_terminal_blocked_status(report):
-    reporter, stream = report
-    reporter.event('repair.control', {}, audience='user', message='Self-repair example：正在集中验收')
-    reporter.event('repair.control', {}, audience='user', message='Self-repair example：修复受阻：Acceptance failed')
-    reporter.event('repair.control', {}, audience='user', message='详细日志：/private/repair/job')
-    lines = stream.getvalue().splitlines()
-    assert lines[-1].endswith('当前状态：恢复受阻')
-    assert '正在恢复任务' not in lines[-1]
-    assert events(reporter)[-1]['message'] == '详细日志：/private/repair/job'
 
 @pytest.mark.parametrize('language', ['zh', 'en'])
 def test_collab_fix_acceptance_timeline_names_the_problem_without_changing_state(tmp_path, language):
@@ -622,36 +593,16 @@ def test_resuming_a_fix_displays_the_original_problem_not_the_wrapper(tmp_path):
     finally:
         reporter.close()
 
-@pytest.mark.parametrize('technical,expected', [('允许无任务归属的 focused_fix 安全处理历史提交无 task_plan.json 的情况', '无法读取所需的旧任务记录，项目修复无法开始。'), ('允许不接管其他任务的 局部修复 安全处理原有版本无 任务计划 的情况', '无法读取所需的旧任务记录，项目修复无法开始。'), ('engine request has no explicit acceptance obligations', '自动修复缺少明确的完成标准，暂时无法继续。'), ('SCHEMA_DATABASE_MISSING', '所需数据尚未准备好，服务无法启动。'), ("ModuleNotFoundError: No module named 'renderer'", '运行所需的组件没有准备好，任务暂时无法继续。'), ('usageLimitExceeded', '当前助手的使用额度已用完，任务暂时无法继续。'), ('ConnectionRefusedError', '无法连接所需服务，任务暂时无法继续。'), ('TimeoutError', '等待执行结果超时，任务暂时无法继续。')])
+@pytest.mark.parametrize('technical,expected', [('允许无任务归属的 focused_fix 安全处理历史提交无 task_plan.json 的情况', '无法读取所需的旧任务记录，项目修复无法开始。'), ('允许不接管其他任务的 局部修复 安全处理原有版本无 任务计划 的情况', '无法读取所需的旧任务记录，项目修复无法开始。'), ('no explicit acceptance obligations', '任务缺少明确的完成标准，暂时无法继续。'), ('SCHEMA_DATABASE_MISSING', '所需数据尚未准备好，服务无法启动。'), ("ModuleNotFoundError: No module named 'renderer'", '运行所需的组件没有准备好，任务暂时无法继续。'), ('usageLimitExceeded', '当前助手的使用额度已用完，任务暂时无法继续。'), ('ConnectionRefusedError', '无法连接所需服务，任务暂时无法继续。'), ('TimeoutError', '等待执行结果超时，任务暂时无法继续。')])
 def test_legacy_problem_explains_symptom_and_impact_across_failure_families(technical, expected):
-    from auto_agents.workflow_display import repair_problem
-    assert repair_problem({'error': technical}) == expected
-    assert repair_problem({'invocation': {'engine_route': {'issue_seed': {'summary': technical}}}}) == expected
+    from auto_agents.workflow_display import problem
+    assert problem({'error': technical}) == expected
+    assert problem({'issue_seed': {'summary': technical}}) == expected
 
 def test_new_problem_description_is_generic_and_unknown_causes_are_not_invented():
-    from auto_agents.workflow_display import problem, repair_problem
+    from auto_agents.workflow_display import problem
     description = '导出的账单缺少最后一行，金额无法核对。'
     route = {'summary': 'repair invoice_tail invariants', 'user_summary': description}
     assert problem(route) == description
-    assert repair_problem({'diagnosis': {'final': route}}) == description
     assert problem({'summary': 'repair opaque_binding_handoff /private/tree'}) == '任务暂时无法继续，具体原因还需要检查。'
     assert problem({'summary': 'repair opaque_binding_handoff', 'necessity': {'consequence': '报表无法下载。'}}) == '报表无法下载。'
-
-def test_repair_issue_is_announced_again_on_a_new_console_but_not_on_heartbeat(tmp_path, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr('auto_agents.reporting.time.monotonic', lambda: clock[0])
-    payload = {'invocation': {'engine_route': {'issue_seed': {'user_summary': '视频导出后无法播放。'}}}}
-    job = {'id': 'retained', 'generation': 1, 'state': 'repairing', 'payload': payload, 'display': {'phase': 'plan', 'sequence': 1}}
-    for _ in range(2):
-        output = io.StringIO()
-        reporter = Reporter(tmp_path, output, language='zh')
-        try:
-            reporter.bind('collab', 'session')
-            reporter.emit('repair.request_accepted')
-            reporter.repair_update(job, {'state': 'waiting'})
-            clock[0] += 61
-            reporter.repair_update(job, {'state': 'waiting'})
-            assert output.getvalue().count('视频导出后无法播放。') == 1
-            assert '[自修复] 制定修复方案' in output.getvalue()
-        finally:
-            reporter.close()

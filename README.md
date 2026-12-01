@@ -2,37 +2,29 @@
 
 Auto Agents runs `run`, `fix`, `collab`, and `provider-resolve` through one business
 controller. Version 0.2 replaces the former Orchestrator, Session, and Workflow
-execution loops. The optional `auto-agents-watch` package supervises the process
-through public interfaces and repairs only evidenced engine defects.
+execution loops. Engine failures stop the current task and write a diagnostic under
+`.auto-agents/state/diagnostics/`. After resolving the problem, resume the original session.
 
-See [the control and migration guide](docs/control-v2.md),
-[supervisor operations](docs/repair-supervisor.md), and
-[bounded native acceptance](docs/control-v2-acceptance.md).
+See [the control and migration guide](docs/control-v2.md).
 
 ## Install
 
-Install both packages in the Python environment used for the CLI. Linux provider
-confinement requires Landlock ABI 3. Docker is needed for supervisor repair
-acceptance; ordinary business execution does not depend on Docker.
+Linux provider confinement requires Landlock ABI 3.
 
 ```bash
-cd /path/to/auto_agents
-python -m pip install -e . -e ./supervisor
-
+python -m pip install -e .
 auto-agents capabilities --json
-auto-agents-watch --help
 ```
 
-The watcher is independently installed. `execution.supervision.mode` defaults to
-`auto`: when installed, it starts with a business command. `--no-supervisor` or
-`mode: off` runs the business CLI directly.
+When upgrading an environment with the retired watcher, finish or stop its jobs and
+uninstall its separate package with `python -m pip uninstall auto-agents-watch`.
+Remove `execution.supervision`, `execution.autonomy`, `execution.self_repair_diagnosis`,
+`efforts.self_repair`, and `efforts.self_repair_review` from existing project configurations.
 
 ## Run and resume
 
 Configure named providers in the project's `.auto-agents/config.json`. The
-selected `--provider`, or `active_provider`, serves both normal work and repair;
-`efforts.self_repair` and `self_repair_review` set maintenance effort. There is
-no separate `repair_provider` setting.
+selected `--provider`, or `active_provider`, runs the task.
 
 ```bash
 auto-agents init --project /path/to/project
@@ -48,7 +40,7 @@ Console progress describes the current task and shows the root session ID once
 at startup. Pauses and failures include a complete resume command. Add
 `--log-mode debug` to include internal phase names and child task IDs; structured
 status and diagnostics retain all IDs. Full failure evidence stays in the
-diagnostic file instead of being repeated by the supervisor.
+diagnostic file for inspection.
 
 `run` writes requirements, a frontend prototype when needed, architecture, a
 plan, provider evidence, independently verified task changes, and README.
@@ -72,8 +64,7 @@ that same private runtime under filesystem confinement. Resuming an old mistaken
 development route before implementation returns to acceptance while retaining
 the child workspace, operation receipts, original contract, and call accounting.
 Repeating a native command for an existing session rechecks stopped business
-faults against current business state, preserving the supervisor's fault history
-and spent maintenance budget.
+faults against the current business state and retains spent calls.
 Failed acceptance retains its reason, evidence hashes and external project/request
 identities. A retry diagnoses that blocker before continuing the same test project.
 
@@ -148,10 +139,6 @@ old event tails are compacted. Call accounting, contracts, final proofs, and
 unknown operations remain. Verification logs belong to their operation rather
 than accumulating in a global temporary directory.
 
-The watcher collects its own settled sandboxes and old tool images using
-ownership labels and live leases. It preserves base images and unmanaged
-resources. Neither package performs global Docker pruning or WSL disk compaction.
-
 ```bash
 auto-agents storage status --project /path/to/project
 auto-agents storage maintain --project /path/to/project
@@ -168,25 +155,24 @@ private driver tests and their behavior-level replacements.
 
 ```bash
 python -m pytest -q tests
-# Optional native integration, using an already available local tool image:
-AUTO_AGENTS_TEST_DOCKER_IMAGE=your-local-tool-image python -m pytest -q tests/test_control_docker_recovery.py
 ```
 
-Browser tests need the configured local verification tools. Native acceptance
+The suite uses the Codex CLI sandbox and the Vitest version pinned in
+`src/auto_agents/verification_tools/package.json`. Both executables must be
+available on PATH. Browser tests need the configured local verification tools. Native acceptance
 used 30 framework provider invocations in total and did not generate paid SDGP
 media. See the acceptance record for the exact scope and limitations.
 
 The convergence release gate runs `tests/test_control_runtime_chain.py` with
 `AUTO_AGENTS_RUNTIME_ACCEPTANCE=1`, `AUTO_AGENTS_TEST_NEXT_MODULES` pointing to
 Next.js 15.2.4 and `AUTO_AGENTS_TEST_CHROME` pointing to a local Chromium executable.
-It exercises the actual CLI, watcher, Next.js, browser and SQLite against a local
+It exercises the actual CLI, Next.js, browser and SQLite against a local
 deterministic external interface. Missing tools fail this enabled gate; an
 ordinary skip is not release evidence. One project is created, blocked, repaired
 and resumed without another creation or duplicate external submission.
 
 Public behavior coverage is tracked in `schemas/behavior_contracts.json` and
-checked by `tests/test_behavior_contracts.py`. Core and watcher negotiate control
-features before dispatch. Schema-2 upgrades add policy/outcome metadata under the
+checked by `tests/test_behavior_contracts.py`. Schema-2 upgrades add policy/outcome metadata under the
 project lock with a backup; frozen contracts and call accounting are unchanged.
 Confirmed native results survive rejected validation and can be revalidated
 locally. Unknown results and legacy failures lacking their native response stay

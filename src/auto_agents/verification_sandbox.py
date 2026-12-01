@@ -411,15 +411,6 @@ def verification_argv(
     trace_custody=None,
     gate_environment_overrides=None,
 ):
-    if (
-        os.environ.get("AUTO_AGENTS_OFFLINE_RESUME") == "1"
-        and os.environ.get("AUTO_AGENTS_WATCH_ISOLATED") == "1"
-        and Path("/.dockerenv").exists()
-    ):
-        # The public offline check already runs inside the credential-free,
-        # network-free Docker boundary on a private project. No nested launcher.
-        yield list(argv)
-        return
     root, target = Path(cwd).resolve(), Path(real_project).resolve()
     from auto_agents.verification_input_trace import owner_identity
 
@@ -549,12 +540,6 @@ def verification_argv(
             sensitive = Path.home() / name
             if sensitive.exists():
                 entries[str(sensitive)] = "deny"
-        control = os.environ.get("AUTO_AGENTS_REPAIR_CONTROL_CONFIG")
-        if control:
-            config = json.loads(Path(control).read_text())
-            entries[str(Path(config["root"]).resolve())] = "read"
-            entries[str(root)] = "write"
-            preserve.append(str(Path(config["root"]).resolve()))
         for directory in (() if execution_environment is not None else (root, target)):
             if (directory / ".env").exists():
                 entries[str(directory / ".env")] = "deny"
@@ -591,7 +576,6 @@ def verification_argv(
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "AUTO_AGENTS_TEST": "True",
                 "TESTING": "True",
-                "AUTO_AGENTS_REPAIR_CONTROL_DISABLED": "1",
             }
             if execution_environment is None
             else dict(execution_environment)

@@ -1,7 +1,6 @@
 """One read-only rule for selecting existing work or starting a new root."""
 
 from .types import ControlError
-from .policy import FEATURES
 
 NEW_SESSION_COMMANDS = {"fix", "collab", "provider-resolve", "provider-research"}
 
@@ -15,7 +14,12 @@ def selected_work(store, args):
         selected = [store.work(value) for value in selectors]
         if len({work["id"] for work in selected}) != 1:
             raise ControlError("selection", "Selectors identify different work items")
-        return selected[0]
+        work = selected[0]
+        if args.command in NEW_SESSION_COMMANDS or args.command == "run":
+            mode = args.command.replace("-", "_")
+            if work["mode"] != ("provider_resolve" if mode == "provider_research" else mode):
+                raise ControlError("selection", "Requested mode differs from retained work item")
+        return work
     if args.command in NEW_SESSION_COMMANDS or not store.path.exists():
         return None
     roots = [
@@ -43,49 +47,3 @@ def selected_work(store, args):
     }:
         raise ControlError("selection", "Choose --session or --workflow explicitly")
     return None
-
-
-def request(project, argv):
-    from .cli import parser, EXECUTION
-    from .store import Store
-
-    args = parser().parse_args(argv)
-    if args.command not in EXECUTION:
-        raise ControlError("selection", "An execution command is required")
-    from pathlib import Path
-
-    if Path(args.project).expanduser().resolve() != Path(project).resolve():
-        raise ControlError("selection", "Invocation belongs to another project")
-    store = Store(project, readonly=True)
-    selected = selected_work(store, args)
-    if args.command == "resume" and not selected:
-        raise ControlError("selection", "No unique resumable workflow")
-    if selected and args.command != "resume":
-        mode = args.command.replace("-", "_")
-        if mode == "provider_research":
-            mode = "provider_resolve"
-        if selected["mode"] != mode:
-            raise ControlError(
-                "selection", "Requested mode differs from retained work item"
-            )
-    restart = getattr(args, "restart_blocked", False)
-    if restart and selected and selected["status"] != "BLOCKED":
-        raise ControlError("restart", "Only a blocked run can be restarted")
-    return {
-        "ok": True,
-        "schema": 2,
-        "project": str(store.project),
-        "intent": "resume" if selected and not restart else "start",
-        "root_id": store.workflow(selected["workflow"])["root"]
-        if selected and not restart
-        else None,
-        "work_id": selected["id"] if selected and not restart else None,
-        "work_revision": selected["revision"] if selected and not restart else None,
-        "contract_id": selected["contract"] if selected and not restart else None,
-        "retry_business": bool(
-            selected
-            and not restart
-            and selected["status"] not in {"COMPLETED", "CANCELLED"}
-        ),
-        "features": list(FEATURES),
-    }

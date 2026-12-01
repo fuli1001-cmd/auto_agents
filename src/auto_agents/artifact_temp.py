@@ -24,7 +24,7 @@ def mkdtemp(*args, **kwargs):
     prefix = str(kwargs.get("prefix", ""))
     # Long-lived approved runtimes/partial candidates require an explicit owner
     # to dispose them; a vanished creating process isn't proof of obsolescence.
-    kind = "recovery" if any(x in prefix for x in ("approved-runtime", "self-repair-worktree", "replay-checkpoint")) else "scratch"
+    kind = "recovery" if "replay-checkpoint" in prefix else "scratch"
     track(path, kind)
     return path
 

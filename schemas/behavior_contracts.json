@@ -176,10 +176,11 @@
       "id": "CONTROL-WATCH",
       "trigger": "业务状态已恢复，但监督器仍缓存旧的 STOPPED 故障",
       "expected": "完整默认入口必须越过监督器的旧缓存故障",
-      "status": "retained",
+      "status": "retired",
       "tests": [
-        "tests/test_watch_invocation.py::test_bootstrap_resumes_recovered_acceptance_past_stale_supervisor_fault"
-      ]
+        "tests/test_control_feature_protocol.py::test_launcher_ignores_retired_installation_and_watcher"
+      ],
+      "rationale": "外部监督器已移除，业务命令直接使用当前安装。"
     },
     {
       "id": "CONTROL-RETIREMENT",
@@ -267,10 +268,11 @@
       "id": "CONTROL-FEATURES",
       "trigger": "业务核心和监督器特性不兼容",
       "expected": "业务派发前拒绝，不建立新业务任务",
-      "status": "retained",
+      "status": "retired",
       "tests": [
-        "tests/test_control_feature_protocol.py::test_incompatible_supervisor_refused_before_business_dispatch"
-      ]
+        "tests/test_control_feature_protocol.py::test_launcher_ignores_retired_installation_and_watcher"
+      ],
+      "rationale": "外部监督器已移除，业务命令直接使用当前安装。"
     },
     {
       "id": "CONTROL-REAL-RUNTIME",
